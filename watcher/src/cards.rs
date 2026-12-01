@@ -441,7 +441,8 @@ pub fn draw(ui: &mut egui::Ui, g: &Value, lang: &str, fold: &mut Fold, anim: boo
     // during a battle: the team's Pokémon on the field in the battle box with the opponent's, then the others in
     // party order, the K.O. ones last (a fainted one still in its battle slot until replaced counts as K.O.);
     // out of battle, party order
-    let ko = |mon: &Value| mon["hp"].as_i64() == Some(0);
+    // (K.O. once the game's bar is empty too: the card does not leave the battle box while its bar still drains)
+    let ko = |mon: &Value| mon["hp"].as_i64() == Some(0) && mon["hp_shown"].as_i64().unwrap_or(0) == 0;
     let fights = |mon: &Value| in_battle && mon["active"].as_bool() == Some(true) && !ko(mon);
     let mut team: Vec<(usize, &Value)> = g["party"].as_array().into_iter().flatten().enumerate().collect();
     if in_battle {
@@ -657,6 +658,10 @@ fn star4(p: &Painter, c: egui::Pos2, r: f32, colour: Color32) {
 
 /// The Pokérus pill's colour (the games' summary pages write PKRS in purple).
 const PKRS: Color32 = Color32::from_rgb(0xd0, 0x70, 0xf0);
+/// A card's HP bar: seconds to drain to a new HP (the games drain theirs in about that long)...
+const HP_SLIDE_SECS: f32 = 0.7;
+/// ... or to follow the game's own bar (`hp_shown`) from one look at the game to the next (worker::poll_game, 250 ms).
+const HP_FOLLOW_SECS: f32 = 0.25;
 
 /// A Pokémon cured of Pokérus: a small purple smiling face (the summary page's mark from Gen 3), centre c, radius r.
 fn pokerus_cured(p: &Painter, c: egui::Pos2, r: f32) {
@@ -922,10 +927,16 @@ fn card(
     cy += line + 4.0 * s;
     // HP
     let (hp, max_hp) = (mon["hp"].as_f64().unwrap_or(0.0), mon["max_hp"].as_f64().unwrap_or(0.0));
-    // the bar and the number slide to a new HP over 0.7 s, as the games drain it (one value per Pokémon: its side,
-    // species, name and level; a new opponent starts at its own HP, not the last one's)
+    // the bar and the number slide to a new HP (one value per Pokémon: its side, species, name and level; a new
+    // opponent starts at its own HP, not the last one's). Gen 1/2 battles give `hp_shown` while the battle's HP bars
+    // are on screen: the HP the game's own bar shows as it drains (ram_base.shown_hp); the card follows it, smoothed
+    // over one look at the game (0.25 s, worker::poll_game). Otherwise the card drains over 0.7 s from the new HP
+    let (target, secs) = match mon["hp_shown"].as_f64() {
+        Some(shown) => (shown, HP_FOLLOW_SECS),
+        None => (hp, HP_SLIDE_SECS),
+    };
     let id = egui::Id::new(("hp-slide", is_enemy, mon["dex"].as_i64(), name.clone(), mon["level"].as_i64(), max_hp as i64));
-    let hp = pen.p.ctx().animate_value_with_time(id, hp as f32, 0.7) as f64;
+    let hp = pen.p.ctx().animate_value_with_time(id, target as f32, secs) as f64;
     let frac = if max_hp > 0.0 { (hp / max_hp) as f32 } else { 0.0 };
     let num = format!("{}/{}", hp.round() as i64, max_hp as i64);
     // (the room of the full number: the bar keeps its length while the number slides)

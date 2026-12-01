@@ -3,6 +3,8 @@ text, species / status / ball helpers, the player's head on the minimap, the win
 base class. Module ram re-exports every name. Each generation declares its memory structures (layout.Layout: party /
 box / battle structs, map objects...) at the top of its own module; Reader.read_struct reads one.
 """
+import re
+
 import numpy as np
 
 import games
@@ -152,8 +154,55 @@ def species_name(names, sp):
     return names.get(sp) or ("EGG" if sp == 0xFD else f"GLITCH-{sp:#04x}")
 
 
+WORD = re.compile(r"[^\W_]{2,}")   # 2+ letters / digits side by side (\w without the underscore)
+TEXT_MIN_LETTERS = 6                # letters in words on screen: some text is up
+TEXT_MIN_WORD = 3                   # ... one word at least this long
+
+
 def has_text(rows):
-    return sum(ch.isalnum() for row in rows for ch in row) >= 6
+    """Some text on the screen (rows: screen_text). Only letters in words count: map tiles may share a letter's tile
+    number (Rocket Base B1F's floor reads "P·P·P·P": `text` took it for a message and pressed A at a grunt, who talked
+    again, five times; seen 2026-12-01 in Crystal)."""
+    words = [w for row in rows for w in WORD.findall(row)]
+    return sum(map(len, words)) >= TEXT_MIN_LETTERS and any(len(w) >= TEXT_MIN_WORD for w in words)
+
+
+# --- the battle screen's HP bars, as the game draws them ----------------------------------------------------------
+# The real HP (wBattleMonHP, wEnemyMonHP) drops at once when a move hits; the game then drains the bar a pixel at a
+# time (pokecrystal's AnimateHPBar, pokered's UpdateHPBar): the window's cards follow the bar (`hp_shown`), not the
+# number the bar will reach. DrawHPBar (both): the "HP:" label (2 tiles), HP_BAR_TILES bar tiles, an end tile; a bar
+# tile is `empty + its pixels` (0-8).
+HP_BAR_TILES = 6
+HP_BAR_PIXELS = 8 * HP_BAR_TILES     # 48
+# generation -> (the label's 2 tiles, the empty bar tile)
+HP_BAR_GLYPHS = {1: ((0x71, 0x62), 0x63),    # pokered DrawHPBar: "HP:" $71 $62, empty $63, full $6b
+                 2: ((0x60, 0x61), 0x62)}    # pokecrystal DrawHPBar: "HP:" $60 $61, empty $62, full $6a
+# where the label starts (column, row) on the battle screen, both generations: hlcoord 2, 2 (the opponent's box),
+# hlcoord 10, 9 (the player's); the player's HP number is on the row under its bar ("77/ 77")
+HP_BAR_AT = {"enemy": (2, 2), "player": (10, 9)}
+HP_NUMBER = re.compile(r"(\d+)/\s*(\d+)")
+
+
+def bar_pixels(hp, max_hp):
+    """The bar of `hp` (ComputeHPBarPixels / GetHPBarLength): hp × 48 / max rounded down, 1 pixel when the Pokémon
+    still has HP and that gives 0."""
+    if max_hp <= 0:
+        return 0
+    px = hp * HP_BAR_PIXELS // max_hp
+    return 1 if hp > 0 and px == 0 else min(px, HP_BAR_PIXELS)
+
+
+def shown_hp(hp, max_hp, pixels, number=None):
+    """The HP a battle's box shows while the bar drains: the player's box prints it (`number`, as read on screen; it
+    counts down 1 HP at a time, the bar's pixels lag behind it); the opponent's only has the bar: the HP of its pixels,
+    `hp` itself once the bar has reached it. `hp` when no bar is on screen (a menu over it)."""
+    if pixels is None or max_hp <= 0:
+        return hp
+    if number is not None and 0 <= number <= max_hp:
+        return number
+    if pixels == bar_pixels(hp, max_hp):
+        return hp
+    return round(pixels * max_hp / HP_BAR_PIXELS)
 
 
 def ball_state(hp, status):
@@ -233,6 +282,7 @@ class Reader(GameReader):
     """Common parts. Subclasses set the addresses, the ROM tables and party_struct (their party_struct Layout)."""
     gen = 0
     party_struct = None
+    battle_struct = None   # (wBattleMon / wEnemyMon's Layout)
 
     def __init__(self, name, pyboy):
         self.name, self.pyboy, self.mem = name, pyboy, pyboy.memory
@@ -305,6 +355,47 @@ class Reader(GameReader):
                 row += ch[0]
             rows.append(_hira_context(row))
         return rows
+
+    # the battle screen's HP bars --------------------------------------------------------------------------------
+    def hp_bar(self, side):
+        """The pixels (0-48) of `side`'s HP bar ("enemy" / "player") on the battle screen, None when it is not there
+        (a menu or the party screen over it, a Pokémon coming out): its label at its place, then bar tiles filled
+        from the left (full ones, at most one partial, empty ones)."""
+        label, empty = HP_BAR_GLYPHS[self.gen]
+        c, r = HP_BAR_AT[side]
+        t, at = self.tiles(), r * 20 + c
+        if tuple(t[at:at + 2]) != label:
+            return None
+        fills = [x - empty for x in t[at + 2:at + 2 + HP_BAR_TILES]]
+        if not all(0 <= f <= 8 for f in fills) or any(a < 8 and b > 0 for a, b in zip(fills, fills[1:])):
+            return None
+        return sum(fills)
+
+    def hp_number(self):
+        """The HP number of the player's box ("77/ 77", the row under its bar): (hp, max HP), or None."""
+        c, r = HP_BAR_AT["player"]
+        m = HP_NUMBER.search(self.screen_text()[r + 1][c:])
+        return (int(m.group(1)), int(m.group(2))) if m else None
+
+    def battle_hp(self, enemy, party, active):
+        """A battle's HP for the window's cards. The active Pokémon (party slot `active`) takes its HP and status
+        from its battle copy wBattleMon: the party's copy is only written back at some moments (UpdateBattleMonInParty:
+        its card stood still until the next message). Both sides get `hp_shown`, the HP the battle's boxes show while
+        their bar drains (shown_hp)."""
+        mon = next((m for m in party if m["slot"] == active), None)
+        bm = self.read_struct(self.battle_struct, self.s("wBattleMon"))
+        if mon and species_name(self.species, bm["species"]) == mon["species"] and bm["max_hp"] == mon["max_hp"] \
+                and bm["level"] == mon["level"]:
+            mon["hp"], mon["status"] = bm["hp"], status_text(bm["status"])
+        # (only with the bar on screen: without `hp_shown` the card slides to the new HP by itself)
+        bar = self.hp_bar("player")
+        if mon and bar is not None:
+            number = self.hp_number()
+            shown = number[0] if number and number[1] == mon["max_hp"] else None
+            mon["hp_shown"] = shown_hp(mon["hp"], mon["max_hp"], bar, shown)
+        bar = self.hp_bar("enemy")
+        if bar is not None:
+            enemy["hp_shown"] = shown_hp(enemy["hp"], enemy["max_hp"], bar)
 
     def item_name(self, item):
         """ROM item name; Gen 1 HMs/TMs (0xC4+) have no name in the table."""

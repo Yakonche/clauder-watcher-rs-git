@@ -26,10 +26,115 @@ GBA_BUTTONS = GB_BUTTONS + ("l", "r")
 NDS_BUTTONS = GBA_BUTTONS + ("x", "y")
 
 
+# --- the Game Boy cartridge clock (Gold / Silver / Crystal's MBC3) in PyBoy's states --------------------------------
+# PyBoy's RTC is compiled (rtc.pxd: `from cpython cimport time`): it reads the PC's clock in C, so nothing can hand it
+# the console's clock (FrameClock). Between two loads it counts CPU cycles (the same on every replay), but a state
+# load advances it by the PC's time since the state was saved: a replay loaded its states later than the recording,
+# its clock was some seconds off, and the game went another way (2026-12-01: a Crystal replay drifted after ~80 s;
+# hRTCSeconds / hSeconds differed from the first frame). So the clock block of every state is rewritten:
+# - saved (stamp_rtc): the hour it was saved at is the console's (FrameClock), not the PC's;
+# - loaded (settle_rtc): the advance since that hour is done here with the console's clock, the very computation of
+#   PyBoy's RTC.load_state (state version >= 21), and PyBoy is told the state was saved in the far future (it then
+#   advances nothing; its `max(0, now - saved)`), so the same state loaded at the same frame gives the same clock.
+# The block (RTC.save_state): f64 timezero (= saved - elapsed), u8 halt, u8 day carry, u8 seconds, minutes, hours,
+# day low, day high, u8 halt, u8 day carry (again), u64 cycles (little endian), f64 saved. Found by its content.
+RTC_CPS = 4194304                    # RTC_CYCLES_PER_SECOND: the CPU's clock
+RTC_BLOCK = struct.Struct("<d9BQd")  # 8 + 9 + 8 + 8 = 33 bytes
+RTC_NEVER = 1e300                    # "saved" in the far future: PyBoy's load advances by max(0, now - saved) = 0
+RTC_EPOCHS = (1e8, 8e9)              # a saved hour (epoch seconds) lies within: 1973 - 2223
+DOUBLE_EPOCH_TOP = b"\x41"           # the last byte of such a double (exponent 2^17 - 2^33)
+SECONDS_PER_DAY = 86400
+
+
+def _rtc_elapsed(seconds, minutes, hours, day_low, day_high, cycles):
+    """The seconds the RTC registers count (RTC.save_state's `elapsed`; compiled, its cycles / CPS divides integers:
+    0 below a second)."""
+    return seconds + minutes * 60 + hours * 3600 + ((day_high & 1) << 8 | day_low) * SECONDS_PER_DAY + cycles // RTC_CPS
+
+
+def rtc_block(data):
+    """Offset of the cartridge clock block in a PyBoy state (as PyBoy saves it), or None (no clock: Gen 1, or not
+    found). Signature: its saved hour within RTC_EPOCHS, halt and day carry written twice, registers in range, and
+    timezero = saved - the registers' seconds (so timezero is an epoch too: its top byte is DOUBLE_EPOCH_TOP)."""
+    mv = memoryview(data)
+    i = data.find(DOUBLE_EPOCH_TOP, 7)
+    while i != -1:
+        at = i - 7
+        if at + RTC_BLOCK.size <= len(data):
+            tz, h1, c1, s, m, h, dl, dh, h2, c2, cyc, saved = RTC_BLOCK.unpack_from(mv, at)
+            if h1 == h2 <= 1 and c1 == c2 <= 1 and s < 64 and m < 64 and h < 32 and dh <= 1 \
+                    and RTC_EPOCHS[0] < saved < RTC_EPOCHS[1] \
+                    and abs(saved - tz - _rtc_elapsed(s, m, h, dl, dh, cyc % RTC_CPS)) < 1e-3:
+                return at
+        i = data.find(DOUBLE_EPOCH_TOP, i + 1)
+    return None
+
+
+def _advance_seconds(regs, seconds):
+    """RTC._advance_seconds on regs [seconds, minutes, hours, day_low, day_high, day_carry]."""
+    s, m, h, dl, dh, carry = regs
+    if seconds > 3600 and s < 60 and m < 60 and h < 24:   # (PyBoy's quick way past an hour)
+        total = h * 3600 + m * 60 + s + seconds
+        days, total = divmod(total, SECONDS_PER_DAY)
+        h, m, s = total // 3600, (total // 60) % 60, total % 60
+        day = ((dh & 1) << 8 | dl) + days
+        if day > 0x1FF:
+            carry, day = 1, day & 0x1FF
+        return [s, m, h, day & 0xFF, (day >> 8) & 1, carry]
+    while seconds:
+        os_, om, oh = s, m, h
+        s = 0 if s in (59, 0x3F) else s + 1
+        if os_ == 59:
+            m = 0 if m in (59, 0x3F) else m + 1
+            if om == 59:
+                h = 0 if h in (23, 0x1F) else h + 1
+                if oh == 23:
+                    day = ((dh & 1) << 8 | dl) + 1
+                    if day > 0x1FF:
+                        day, carry = 0, 1
+                    dl, dh = day & 0xFF, (day >> 8) & 1
+        seconds -= 1
+    return [s, m, h, dl, dh, carry]
+
+
+def settle_rtc(data, now):
+    """The state `data` with its cartridge clock advanced to the console's hour `now` (as PyBoy's load would with
+    the PC's) and its saved hour set to RTC_NEVER; unchanged without a clock block."""
+    at = rtc_block(data)
+    if at is None:
+        return data
+    tz, halt, carry, s, m, h, dl, dh, _, _, cyc, saved = RTC_BLOCK.unpack_from(data, at)
+    cyc %= RTC_CPS
+    regs = [s & 0x3F, m & 0x3F, h & 0x1F, dl, dh & 1, carry & 1]
+    if not halt:
+        elapsed = max(0.0, now - saved)
+        whole = int(elapsed)
+        cyc += int((elapsed - whole) * RTC_CPS)
+        regs = _advance_seconds(regs, whole + cyc // RTC_CPS)
+        cyc %= RTC_CPS
+    s, m, h, dl, dh, carry = regs
+    out = bytearray(data)
+    RTC_BLOCK.pack_into(out, at, RTC_NEVER, halt & 1, carry, s, m, h, dl, dh, halt & 1, carry, cyc, RTC_NEVER)
+    return bytes(out)
+
+
+def stamp_rtc(data, now):
+    """The state `data` as saved at the console's hour `now` (PyBoy wrote the PC's): saved = now, timezero = now -
+    the registers' seconds; unchanged without a clock block."""
+    at = rtc_block(data)
+    if at is None:
+        return data
+    _, halt, carry, s, m, h, dl, dh, h2, c2, cyc, _ = RTC_BLOCK.unpack_from(data, at)
+    out = bytearray(data)
+    tz = now - _rtc_elapsed(s, m, h, dl, dh, cyc % RTC_CPS)
+    RTC_BLOCK.pack_into(out, at, tz, halt, carry, s, m, h, dl, dh, h2, c2, cyc, now)
+    return bytes(out)
+
+
 class FrameClock:
     """The console's clock: the hour the session started at (a real one, written in the recording) plus the frames
-    emulated since. A cartridge clock fed with it (Gen 2) tells the same time when the session is played again,
-    whatever the speed; at normal speed it is the PC's clock."""
+    emulated since. The states' cartridge clock (Gen 2) is set with it (settle_rtc / stamp_rtc): the same when the
+    session is played again, whatever the speed; at normal speed it is the PC's clock."""
 
     def __init__(self, base):
         self.base, self.frames, self.calls = float(base), 0, 0
@@ -118,10 +223,8 @@ class PyBoyEmu:
 
     def __init__(self, name, window=False, rom=None, clock=None):
         from pyboy import PyBoy
-        import pyboy.core.cartridge.rtc as rtc
-        # PyBoy's cartridge clock asks `time.time()`: it gets the console's clock instead
+        # (the cartridge clock follows it through the states: settle_rtc / stamp_rtc)
         self.clock = FrameClock(clock or time.time())
-        rtc.time = self.clock
         self.rom = Path(rom or games.rom_path(name))
         self.battery = Path(str(self.rom) + ".ram")
         # sound is always emulated (it is set at start), played only when the dashboard turns it on
@@ -155,14 +258,15 @@ class PyBoyEmu:
         return bytes(self.pyboy.memory[addr:addr + n])
 
     def save_state(self, path):
-        with open(path, "wb") as f:
-            self.pyboy.save_state(f)
+        buf = io.BytesIO()
+        self.pyboy.save_state(buf)
+        Path(path).write_bytes(stamp_rtc(buf.getvalue(), self.clock.time()))
 
     def load_state(self, path):
         self.load_bytes(Path(path).read_bytes())
 
     def load_bytes(self, data):
-        self.pyboy.load_state(io.BytesIO(self.revive_sound(data)))
+        self.pyboy.load_state(io.BytesIO(settle_rtc(self.revive_sound(data), self.clock.time())))
 
     def revive_sound(self, data):
         """States saved while sound was not emulated keep the APU frozen (sample targets at 2^31, power

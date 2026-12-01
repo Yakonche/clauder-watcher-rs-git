@@ -18,8 +18,9 @@ A line: "<frames since the previous line> <ms since the previous line> <code> <p
   N  note from the window   JSON: a feed line, a picture read by Claude
 
 An emulator is deterministic: the same state and the same inputs on the same frames give the same game. Games with
-a real-time clock (Gen 2, Ruby/Sapphire/Emerald) may differ in what depends on the PC's clock (time of day,
-berries); each session starts again from its own saved state, so a difference never outlives a session.
+a real-time clock (Gen 2, Ruby/Sapphire/Emerald) read the console's clock (emu.FrameClock: the session's hour plus
+its frames; Gen 2 through its states, emu.settle_rtc), not the PC's; each session starts again from its own saved
+state, so a difference left never outlives a session.
 """
 import gzip
 import json

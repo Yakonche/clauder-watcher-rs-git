@@ -310,8 +310,10 @@ must not read it: the window passes `claudeMdExcludes` for this file (keep it th
   the on-field set each frame (left → folded, came in → unfolded), so clicks still work between.
 - Battle start: the game still holds the last opponent a moment (K.O. card, empty bar): `Fold.last_foes` / `stale` hide
   the last battle's keys up to 10 s or until another opponent is read.
-- Opponent card: HP bar and number slide to a new HP over 0.7 s (`animate_value_with_time`, id = side + species + name +
-  level + max HP, so a new opponent starts at its own HP; number room = full "max/max"); poison shows "PSN". A ball by
+- Opponent card: HP bar and number slide to a new HP over 0.7 s (`HP_SLIDE_SECS`, `animate_value_with_time`, id = side +
+  species + name + level + max HP, so a new opponent starts at its own HP; number room = full "max/max"). Gen 1/2
+  battles with the HP bars on screen: both sides' cards follow `hp_shown` instead (`HP_FOLLOW_SECS` 0.25 s = one poll),
+  the game's own drain (see Battles); K.O. ordering waits for `hp_shown` 0 too. Poison shows "PSN". A ball by
   the name: red = species caught, greyed = never (`peek` sets `owned` on every opponent from the reader's `owned(dex)`).
 - HP bar colour (`hp_bar_colour`, the games' rule): pixels = hp × 48 / max (≥ 1); green from 27 px (Gen 1), 24 (Gen 2),
   25 (Gen 3-5); yellow from 10; red below (Crystal 10/49 = 9 px: red).
@@ -944,6 +946,12 @@ Sky (European ROM):
   read twice. `walk`/`goto` say "interrompu".
 
 ### Battles, catching, balls
+- Gen 1/2 battle HP (`ram_base.Reader.battle_hp`): the active Pokémon's `hp` / `status` come from wBattleMon (species,
+  level, max HP checked): the party copy is only written back by UpdateBattleMonInParty (its card stood still until
+  the next message). `hp_shown` (only while the bar is on screen, `hp_bar`): the bar's pixels as drawn (DrawHPBar
+  tiles: Gen 1 label $71 $62, empty $63..full $6B; Gen 2 $60 $61, $62..$6A; label at (2,2) foe, (10,9) player, checked
+  in Red/Rouge/Blue/Yellow ROMs), the player's from its box number ("8/ 21", row 10), the foe's HP of its pixels, real
+  HP once the bar reached it. Real HP drops at the hit, the bar ~1 px/frame later: Axoloto 32→27 shown 31, 29, 28, 27.
 - Failed escape (`run` in a wild battle still on after it): `Game.escape_note` appends "fuite REFUSÉE PAR LE JEU"
   (agents took the game's "Fuite impossible!" for a guard of ours and retried with `force`), the two Speeds and
   the next try's odds (`escape_chance`: Gen 1-2 mine × 32 / (theirs / 4 mod 256) + 30 × tries, sure past 255;
@@ -1064,6 +1072,9 @@ Sky (European ROM):
   Emerald): −9 % characters. Gen 1/2 new lines come from the box against the previous read (`new_box_lines`:
   same, scrolled, second line printed, else a new box), not from the last 4 lines read: that dropped a repeated line
   ("lance", Fouinar's "178 Points EXP!"). Tests `tests/test_text.py`.
+- Gen 1/2 `has_text` (`ram_base`, also `state`'s `screen`): letters count only in words (2+ side by side, one of 3+, 6
+  in all). Map tiles share letters' numbers: Rocket Base B1F's floor read "P·P·P·P", `text` pressed A at a beaten grunt
+  who talked again 5 times (2026-12-01). Tests `tests/test_battle_hp.py`.
 
 ### Recording and replay
 - `journal.py`, `states/<game>/replay/`: only games with no `autosave.state` at first start. Per session `NNNN.log`
@@ -1075,7 +1086,15 @@ Sky (European ROM):
   engine is up is lost.
 - Replay `engine --server --replay GAME` (`server.Replay`): ROM hard-linked in `runtime/replay/`, nothing saved,
   commands refused; dash ops `note`, `replay` (`pause`, `speed` 1/2/3/5/10/0=max), `peek.replay`.
-- Clocks: GB `emu.FrameClock` replaces `time` in PyBoy's `cartridge.rtc` globals; GBA `emu.hook_core_time` patches
+- GB cartridge clock: PyBoy's RTC is compiled (`from cpython cimport time`): it reads the PC's clock, patching `time`
+  did nothing (removed). Between loads it counts CPU cycles; a state load advanced it by the PC's time since the
+  save, so replays drifted (Crystal, ~80 s: hRTCSeconds off from frame 0, then another route). `emu.stamp_rtc` (every
+  GB save: saved hour = FrameClock) and `emu.settle_rtc` (every load: advance done here with FrameClock, PyBoy's own
+  computation incl. its integer cycles // CPS, then saved = `RTC_NEVER` so PyBoy adds 0). Block found by content
+  (`rtc_block`, 33 bytes `<d9BQd`). Checked: record + replay 6 202 frames with a named load mid-session, RAM equal
+  every frame (was: all differ). Recordings made before 2026-12-01 still drift (their states hold PC hours). Residual:
+  PyBoy adds PC time when two RTC accesses share a CPU cycle count (rare). Tests `tests/test_rtc.py`.
+- Clocks: GB `emu.FrameClock` (states' cartridge clock, above); GBA `emu.hook_core_time` patches
   mGBA's `_time64` import with a ctypes callback; DS `melonds_start_time_mode=absolute`.
 
 ### Pokédex, boxes, bag, items, icons

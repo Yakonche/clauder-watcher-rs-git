@@ -94,6 +94,7 @@ class Gen2Reader(Reader):
     species index = Pokédex number, money in binary, two badge sets."""
     gen = 2
     party_struct = PARTY_MON
+    battle_struct = BATTLE_MON
     party_size = PARTY_MON.size
     moves_off = PARTY_MON.offset("moves")
 
@@ -887,6 +888,7 @@ class Gen2Reader(Reader):
             st["enemies"] = [st["enemy"]]
             for m in party:
                 m["active"] = m["slot"] == rd(s("wCurBattleMon"))
+            self.battle_hp(st["enemy"], party, rd(s("wCurBattleMon")))
             if st["battle"] == 2:   # (a trainer's: his whole party, one ball each)
                 foes = [self.read_struct(PARTY_MON, s("wOTPartyMons") + PARTY_MON.size * k)
                         for k in range(min(rd(s("wOTPartyCount")), 6))]

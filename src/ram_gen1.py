@@ -75,6 +75,7 @@ TRAINER_HEADER = Layout("trainer header (the trainer macro)", 12,
 class Gen1Reader(Reader):
     gen = 1
     party_struct = PARTY_MON
+    battle_struct = BATTLE_MON
     party_size = PARTY_MON.size
     moves_off = PARTY_MON.offset("moves")
 
@@ -772,6 +773,7 @@ class Gen1Reader(Reader):
             st["enemies"] = [st["enemy"]]
             for m in party:
                 m["active"] = m["slot"] == mem[s("wPlayerMonNumber")]
+            self.battle_hp(st["enemy"], party, mem[s("wPlayerMonNumber")])
             if mem[self.battle] == 2:   # (a trainer's: his whole party, one ball each)
                 foes = [self.read_struct(PARTY_MON, s("wEnemyMons") + PARTY_MON.size * k)
                         for k in range(min(mem[s("wEnemyPartyCount")], 6))]
