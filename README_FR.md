@@ -102,7 +102,14 @@ dans `rom/`.
 
 ## Installation
 
-### La voie rapide
+### Télécharger (sans compiler)
+
+Prenez `Claude-Watcheur-windows-x64.zip` sur la page [Releases](../../releases) et décompressez-le où vous voulez.
+Il contient la fenêtre, le moteur, les émulateurs et les données des jeux : ni Python ni Rust à installer. Mettez vos
+ROM dans `rom\` et lancez `ClaudePokemon.exe`. En option, `build\get_models.ps1` télécharge les modèles de traduction
+du fil (environ 900 Mo).
+
+### Depuis les sources
 
 ```bat
 git clone <ce dépôt> Claude-Watcheur

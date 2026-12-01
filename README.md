@@ -94,7 +94,13 @@ code); DS ROMs by their game code. The game menu shows the games whose ROM is in
 
 ## Setup
 
-### The quick way
+### Download (no build)
+
+Get `Claude-Watcheur-windows-x64.zip` from the [Releases](../../releases) page and unzip it anywhere. It holds
+the window, the engine, the emulator cores and the game data: no Python or Rust needed. Put your ROMs in `rom\` and
+start `ClaudePokemon.exe`. Optional: `build\get_models.ps1` downloads the feed's translation models (about 900 MB).
+
+### From the sources
 
 ```bat
 git clone <this repository> Claude-Watcheur
