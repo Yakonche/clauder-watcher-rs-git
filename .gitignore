@@ -1,0 +1,41 @@
+# built programs
+/ClaudePokemon.exe
+/engine/
+/build/dist/
+/build/work/
+/watcher/target/
+__pycache__/
+*.pyc
+.venv/
+
+# games: never commit ROMs, saves or anything cut from them
+/rom/*
+!/rom/README.md
+*.gb
+*.gbc
+*.gba
+*.nds
+*.pdf
+*.sav
+*.ram
+*.rtc
+*.state
+/states/
+/data/icons/
+# players' guides and their pictures (not ours to distribute)
+/data/guides/*
+!/data/guides/README.md
+
+# translation models (downloaded, see models/README.md)
+/models/*
+!/models/README.md
+
+# emulator core (downloaded, see cores/README.md)
+/cores/*
+!/cores/README.md
+
+# per-user files written at run time
+/runtime/
+/agent/
+/fonts/
+/dev.json

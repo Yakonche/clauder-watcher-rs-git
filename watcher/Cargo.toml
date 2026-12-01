@@ -1,0 +1,44 @@
+[package]
+name = "claude-pokemon"
+version = "2.0.0"
+edition = "2021"
+description = "Claude joue à Pokémon : the window (game screen, live feed of the agent, team, map, usage)"
+
+[[bin]]
+name = "ClaudePokemon"
+path = "src/main.rs"
+
+[dependencies]
+eframe = "0.31.1"
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp"] } # webp: the agents' screenshots, the menu's save pictures
+serde_json = "1"
+ureq = "2"
+base64 = "0.22"
+chrono = "0.4"
+uuid = { version = "1", features = ["v4"] }
+regex = "1"
+gilrs = "0.11"
+ttf-parser = "0.25"
+rfd = { version = "0.15", default-features = false } # "save as" dialog for the feed's screenshots
+raw-window-handle = "0.6" # the main window as that dialog's owner
+ab_glyph = "0.2" # already used by egui: draws each font's name in that font (F12 menu)
+windows-sys = { version = "0.59", features = [
+    "Win32_Foundation",
+    "Win32_Security",
+    "Win32_System_Memory",
+    "Win32_System_JobObjects",
+    "Win32_System_Threading",
+] }
+candle-core = "0.10" # (0.11 needs a newer Rust than 1.93)
+candle-nn = "0.10"
+candle-transformers = "0.10" # Marian (Opus-MT) translation models, on the CPU
+anyhow = "1"
+tokenizers = { version = "0.23.2", default-features = false, features = ["onig"] }
+
+[build-dependencies]
+winresource = "0.1"
+
+[profile.release]
+opt-level = 3
+strip = true
+codegen-units = 4
