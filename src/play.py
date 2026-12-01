@@ -86,6 +86,16 @@ def ensure_server(owner=None):
     sys.exit("ERROR the emulator did not start")
 
 
+def shiny_note(e, battle):
+    """The ENEMY line's word for a shiny: a wild one is to be caught whatever the Pokédex says (the agents' rule);
+    a trainer's cannot be."""
+    if not e.get("shiny"):
+        return ""
+    if battle == 1:
+        return " · ★ CHROMATIQUE : à capturer même si l'espèce est déjà prise (ne le mets pas K.O.)"
+    return " · chromatique (Pokémon d'un dresseur : ne se capture pas)"
+
+
 def fmt(st, op="state"):
     """The state as the agent reads it. The bag and the League line only for `state` (each command printed them:
     ~600 characters a command, read again at every later call of the step)."""
@@ -115,7 +125,7 @@ def fmt(st, op="state"):
     for e in st.get("enemies") or ([st["enemy"]] if "enemy" in st else []):  # two in a double battle
         caught = "" if "owned" not in e else " · déjà capturé" if e["owned"] else " · JAMAIS CAPTURÉ"
         out.append(f"  ENEMY {e['species']} ({'/'.join(e['types'])}) L{e['level']} {e['hp']}/{e['max_hp']}"
-                   f"{' ' + e['status'] if e['status'] else ''}{caught}")
+                   f"{' ' + e['status'] if e['status'] else ''}{caught}{shiny_note(e, st.get('battle'))}")
     out += st.get("balls") or []   # (a wild battle: each ball's multiplier and chance per throw)
     if st.get("bag") and op == "state":
         out.append("bag: " + ", ".join(f"{name} x{qty}" for name, qty in st["bag"]))

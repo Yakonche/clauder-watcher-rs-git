@@ -5,6 +5,7 @@ import time
 import numpy as np
 
 import ram
+import shiny
 from ds_common import crypt, decode, MON, PARTY_AT, RAM0, RAM_LEN
 from ds_layouts import (BATTLE_CONTEXT, BATTLE_MON, BOX_POKEMON, DEX_MAGIC, PARTY, PARTY_POKEMON, POKEDEX4,
                         TRAINER_INFO)
@@ -503,7 +504,8 @@ class Gen4Battle:
         status = b["status"]
         return {"species": name, "dex": sp, "level": level, "hp": hp, "max_hp": mx, "types": types,
                 "status": ram.status_text(status & 0x7F | status >> 4 & 8),   # (bit 7: badly poisoned)
-                "uid": f"{b['personality']:08x}", "ot": b["ot_id"], "move_ids": b["moves"], "pp": b["pp"]}
+                "uid": f"{b['personality']:08x}", "ot": b["ot_id"], "move_ids": b["moves"], "pp": b["pp"],
+                "shiny": shiny.from_ids(b["ot_id"], b["personality"])}   # (a wild one carries the player's ids)
 
     def table_ok(self, t):
         """A battle's table starts at offset t: its context (BM_CTX before) is a heap block in use, and its first two

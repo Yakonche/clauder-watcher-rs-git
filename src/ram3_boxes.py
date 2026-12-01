@@ -1,6 +1,7 @@
 """Gen 3 reader, the PC's boxes: the storage's Pokémon for the boxes' schema and the Pokémon Storage System's
 box screen."""
 import games
+import shiny
 
 from ram3_base import NATURE_EFFECT, decode, exp_for, substructs
 from ram3_layouts import BOX_POKEMON, POKEMON_STORAGE, TASK
@@ -42,7 +43,7 @@ class BoxesMixin:
         out = {"slot": slot, "species": self.local(sp), "dex": sp.get("national_dex_number") or 0,
                "level": level, "nick": "" if egg else decode(mon["nickname"]), "uid": f"{personality:08x}",
                "gender": None if egg else gender,
-               "shiny": (ot >> 16 ^ ot & 0xFFFF ^ personality >> 16 ^ personality & 0xFFFF) < 8,
+               "shiny": shiny.from_ids(ot, personality),
                "item": self.local(self.items[item]) if 0 < item < len(self.items) else "", "egg": egg}
         out.update(self.box_card(sp, sub, personality, level, exp, rate))
         return out

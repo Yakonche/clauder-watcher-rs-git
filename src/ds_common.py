@@ -4,6 +4,8 @@ Pokémon's text and encryption (`text4`, `crypt`, `decode`). Split out of ram4.p
 import numpy as np
 
 import games
+import pokerus
+import shiny
 from ds_layouts import BLOCK_SIZE, BLOCKS, BOX_POKEMON, PARTY, PARTY_POKEMON, POKEMON_SIZE
 from reader import GameReader, not_available
 
@@ -207,15 +209,15 @@ def crypt(words, seed):
 
 
 def unshuffle(raw):
-    """A stored Pokémon's first 136 bytes (BoxPokemon): (personality, {"A", "B", "C": the fields of its decrypted
-    blocks, ds_layouts.BLOCK_A...}), None when the checksum does not hold. Gen 4 and 5 alike."""
+    """A stored Pokémon's first 136 bytes (BoxPokemon): (personality, {"A", "B", "C", "D": the fields of its
+    decrypted blocks, ds_layouts.BLOCK_A...}), None when the checksum does not hold. Gen 4 and 5 alike."""
     pid, check = BOX_POKEMON.get(raw, "personality"), BOX_POKEMON.get(raw, "checksum")
     words = crypt(np.frombuffer(BOX_POKEMON.get(raw, "data_blocks"), "<u2").tolist(), check)
     if sum(words) & 0xFFFF != check:
         return None
     plain = np.array(words, "<u2").tobytes()
     order = ORDERS[((pid >> 13) & 31) % 24]
-    return pid, {k: BLOCKS[k].read(plain, BLOCK_SIZE * order.index(k)) for k in "ABC"}
+    return pid, {k: BLOCKS[k].read(plain, BLOCK_SIZE * order.index(k)) for k in "ABCD"}
 
 
 def gender_of(b):
@@ -249,4 +251,5 @@ def decode(raw):
     v = party_values(raw, pid, 4)
     return {"pid": pid, "species": a["species"], "item": a["held_item"], "exp": a["exp"], "moves": b["moves"],
             "pp": b["pp"], "nick": text4(c["nickname"]), "status": v["status"], "level": v["level"], "hp": v["hp"],
-            "max_hp": v["max_hp"], "gender": gender_of(b), "stats": stats_of(v)}
+            "max_hp": v["max_hp"], "gender": gender_of(b), "stats": stats_of(v),
+            "pokerus": pokerus.state(block["D"]["pokerus"]), "shiny": shiny.from_ids(a["ot_id"], pid)}

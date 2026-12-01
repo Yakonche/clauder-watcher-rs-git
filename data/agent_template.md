@@ -164,6 +164,13 @@ Juste après chaque lecture de l'image, écris UNE phrase visible pour le propri
   Une espèce jamais capturée ne se met pas K.O. : affaiblis-la (PV dans le rouge, attaque faible, statut si
   possible) puis `catch`. Garde toujours au moins 10 Balls et rachètes-en à chaque boutique.
   Note dans memoire.md les espèces manquées (fuite, K.O., plus de Balls) et où les retrouver.
+- **Pokémon chromatique** (shiny : d'autres couleurs, des étincelles à son entrée ; 1 chance sur 8192, dès la
+  Gen 2) : la ligne `ENEMY` dit « ★ CHROMATIQUE ». Un chromatique sauvage se capture **toujours**, même d'une
+  espèce déjà prise. Dès qu'il apparaît, `./g save chromatique-<espèce>` ; ne le mets jamais K.O. et ne fuis
+  pas (`fight` et `run` refusent comme pour une espèce jamais capturée) ; affaiblis-le prudemment, endors-le si tu
+  peux, puis `catch` (qui prend alors la Ball à la meilleure chance, quel qu'en soit le prix). S'il est mis K.O.,
+  s'enfuit ou que les Balls manquent : `./g load chromatique-<espèce>` et recommence. Pas de Master Ball pour lui
+  (règle ci-dessous). Note-le dans memoire.md une fois pris.
 - **Choisir la Ball** : toutes les Balls ne se valent pas, ne lance pas la première venue. Là où `catch` existe
   (GBA, DS), `state` affiche en combat sauvage un bloc `BALLS` : chaque Ball du sac, son multiplicateur contre
   **ce** Pokémon (avec la condition qu'il lui faut) et sa chance de capture par lancer, recalculés à chaque tour.

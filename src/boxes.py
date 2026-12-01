@@ -95,7 +95,7 @@ def _mon_row(game, m, jp):
     dex = m.get("dex") or 0
     nm = (_species_names().get(dex) if dex <= 386 else None) or lang.names("species", m.get("species", ""))
     row = dict(m, name_fr=nm.get("F") or m.get("species"), name_en=nm.get("E") or m.get("species"),
-               icon=icons.path(game.name, dex) if dex else None)
+               icon=icons.path(game.name, dex, m.get("shiny")) if dex else None)
     if jp:
         row["name_jp"] = nm.get("J") or row["name_en"]
     if m.get("item"):

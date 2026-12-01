@@ -515,7 +515,7 @@ class Gen4Menus:
                         "level": m["level"], "hp": m["hp"], "max_hp": m["max_hp"], "status": ram.status_text((m["status"] & 0x7F | m["status"] >> 4 & 8)),
                         "types": types, "exp": m["exp"], "exp_level": lo, "exp_next": hi, "stats": m["stats"], "moves": moves,
                         "gender": m["gender"], "item": self.name_of("items", m["item"], "") if m["item"] else "",
-                        "slot": k, "move_ids": m["moves"]})
+                        "slot": k, "move_ids": m["moves"], "pokerus": m["pokerus"], "shiny": m["shiny"]})
         return out
 
     POCKETS = POCKETS4["dpt"]   # (HG/SS: POCKETS4["hgss"])

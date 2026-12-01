@@ -5,6 +5,8 @@ import numpy as np
 
 import games
 import mapart
+import pokerus
+import shiny
 from layout import Layout
 from ram_base import (NAME_NOT_SET,
                       FACING_NAMES, JOHTO_BADGES, KANTO_BADGES, TYPES, Reader, ball_state, cgb_rgb, exp_for, has_text,
@@ -801,7 +803,7 @@ class Gen2Reader(Reader):
             m = BOX_MON.read(raw, b)
             sp, dvs = m["species"], m["dvs"]
             egg = raw[1 + k] == 0xFD   # (the species list marks an egg; the struct has its species)
-            atk, de, spd, spc = dvs >> 12, dvs >> 8 & 15, dvs >> 4 & 15, dvs & 15
+            atk, spd = dvs >> 12, dvs >> 4 & 15   # (the gender: attack and speed DVs)
             ratio = BASE_DATA.get(self.base[sp], "gender_ratio") if sp in self.base else 0xFF
             gender = None if ratio == 0xFF or egg else 0 if ratio == 0 else 1 if ratio == 0xFE else int(
                 (atk << 4 | spd) <= ratio)
@@ -810,7 +812,7 @@ class Gen2Reader(Reader):
                                  bs["growth_rate"] if bs else 0)
             return {"slot": k, "species": species_name(self.species, sp), "dex": sp if 0 < sp < 252 else 0,
                     "level": level, "nick": "" if egg else nick, "uid": f"{m['ot_id']:04x}{dvs:04x}",
-                    "gender": gender, "shiny": de == spd == spc == 10 and atk in (2, 3, 6, 7, 10, 11, 14, 15),
+                    "gender": gender, "shiny": shiny.gen2(dvs),
                     "item": self.item_name(m["item"]) if m["item"] else "", "egg": egg,
                     "types": self.types_of(sp), "moves": self.moves_raw(m["moves"], m["pp"]), **card}
         return self.box_result((cur, tuple(names), tuple(raws)), cur, names,
@@ -845,7 +847,8 @@ class Gen2Reader(Reader):
                           "SPC": p["sp_atk"], "SPD_DEF": p["sp_def"]},
                 "moves": self.moves_raw(p["moves"], p["pp"]),
                 "item": self.item_name(p["item"]) if p["item"] else "",
-                "gender": self.gender2(sp, p["dvs"]),
+                "gender": self.gender2(sp, p["dvs"]), "shiny": shiny.gen2(p["dvs"]),
+                "pokerus": pokerus.state(p["pokerus_status"]),
                 "slot": i,
             })
         key = (rd(self.group), rd(self.number))
@@ -880,7 +883,7 @@ class Gen2Reader(Reader):
                            "stats": {"ATK": e["attack"], "DEF": e["defense"], "SPD": e["speed"],
                                      "SPC": e["sp_atk"], "SPD_DEF": e["sp_def"]},
                            "item": self.item_name(e["item"]) if e["item"] else "",
-                           "moves": self.moves_raw(e["moves"], e["pp"])}
+                           "moves": self.moves_raw(e["moves"], e["pp"]), "shiny": shiny.gen2(e["dvs"])}
             st["enemies"] = [st["enemy"]]
             for m in party:
                 m["active"] = m["slot"] == rd(s("wCurBattleMon"))

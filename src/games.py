@@ -629,12 +629,13 @@ def thing(key):
     return {"thing": key, "what": THINGS[key][0], "what_en": THINGS[key][1]}
 
 
-FOE_SEEN =("species", "nick", "dex", "level", "hp", "max_hp", "status", "types", "owned")
+FOE_SEEN = ("species", "nick", "dex", "level", "hp", "max_hp", "status", "types", "owned", "shiny")
 
 
 def hide_foes(st):
     """The agent sees of an opponent only what the battle screen shows: no moves, stats, ability,
-    nature, item, DVs/personality (the window's own peeks keep them for its cards)."""
+    nature, item, DVs/personality (the window's own peeks keep them for its cards). Shiny it sees: the game shows
+    it (other colours, the sparkles as it comes out)."""
     if st.get("enemies"):
         st["enemies"] = [{k: e[k] for k in FOE_SEEN if k in e} for e in st["enemies"]]
         st["enemy"] = st["enemies"][0]

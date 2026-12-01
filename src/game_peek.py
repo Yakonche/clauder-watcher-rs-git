@@ -148,7 +148,7 @@ class PeekMixin:
         mon["name_en"], mon["name_fr"] = names.get("E", mon.get("species")), names.get("F", mon.get("species"))
         if getattr(self.r, "jp", False):
             mon["name_jp"] = names.get("J", mon.get("species"))
-        mon["icon"] = icons.path(self.name, dex)
+        mon["icon"] = icons.path(self.name, dex, mon.get("shiny"))   # (a shiny: its shiny colours)
         # the rest in French and in English, for the panel (the ROM gives its own language)
         lang.dress_blocks(mon, getattr(self.r, "jp", False))
 

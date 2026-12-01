@@ -20,7 +20,7 @@ BAG3 = menus.Menu()
 
 class BattleMixin:
     def unowned_guard(self, cmd):
-        """`fight` or `run` in a wild battle against a species the Pokédex does not have yet: refused (the message
+        """`fight` or `run` in a wild battle against a species the Pokédex does not have yet, or a shiny: refused (the message
         says why and how to go on anyway: `fight k force` / `run force`), since an agent that chains
         `state; fight` or `press | grep ENEMY; run` in one command reads "JAMAIS CAPTURÉ" only once the Pokémon is
         K.O. or gone (seen: a Tylton on Route 114, a Blindalys fled in Petalburg Woods). None when it may go on (not
@@ -36,13 +36,16 @@ class BattleMixin:
             self.mark_owned(st)
         except Exception:  # noqa: BLE001  (between two screens: the fight goes on as asked)
             return None
+        # (a shiny is guarded like a species never caught, even when the Pokédex has it: the agents' rule)
         foes = [e for e in st.get("enemies") or ([st["enemy"]] if st.get("enemy") else [])
-                if e.get("owned") is False and (e.get("hp") or 0) > 0]
+                if (e.get("owned") is False or e.get("shiny")) and (e.get("hp") or 0) > 0]
         if not foes:
             return None
         names = " et ".join(f"{e.get('species', '?')} N{e.get('level', '?')}" for e in foes)
+        why = ("sauvage CHROMATIQUE (rare : à capturer même si l'espèce est déjà prise)" if any(e.get("shiny") for e in foes)
+               else "sauvage JAMAIS CAPTURÉ (absent du Pokédex)")
         if cmd.get("op") == "run":
-            return (f"run: pas fait : {names} sauvage JAMAIS CAPTURÉ (absent du Pokédex) : capture-le (./g catch) "
+            return (f"run: pas fait : {names} {why} : capture-le (./g catch) "
                     f"au lieu de fuir ; pour fuir quand même (plus de Ball, équipe en danger) : ./g run force")
         k = int(cmd.get("n", 1))
         risk = ""
@@ -62,7 +65,7 @@ class BattleMixin:
                             f"reste {worst[1]} : risque de K.O. ; une attaque plus faible ou de statut passe, elle. ")
             except Exception:  # noqa: BLE001  (not readable: refused as before)
                 pass
-        return (f"fight: pas fait : {names} sauvage JAMAIS CAPTURÉ (absent du Pokédex) : capture-le (./g catch). "
+        return (f"fight: pas fait : {names} {why} : capture-le (./g catch). "
                 f"{risk}Pour l'attaquer quand même (s'il ne peut pas être capturé ici) : ./g fight {k} force")
 
     def battle_menu(self):

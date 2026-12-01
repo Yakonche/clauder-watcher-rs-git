@@ -15,7 +15,8 @@ for pkg in ("pyboy", "libretro", "sounddevice", "_sounddevice_data", "resvg_py",
     datas += d
     binaries += b
     hidden += h
-hidden += ["server", "play", "games", "emu", "ram", "ram3", "audio", "icons", "game_options", "pokedex", "boxes", "boxmon", "blender", "poffin", "voltorb", "contest", "dig", "damage", "damage12", "damage_ds", "agent", "mapart", "covers", "yaml"]
+hidden += ["server", "play", "games", "emu", "ram", "ram3", "audio", "icons", "game_options", "pokedex", "boxes", "boxmon", "blender", "poffin", "voltorb", "contest", "dig", "damage", "damage12", "damage_ds", "agent", "mapart", "covers", "yaml",
+           "icons_shiny3", "icons_shiny4", "icons_shiny5"]   # (icons.SHINY_MODULES: imported by name)
 # PyBoy ships the C sources of its compiled modules (~100 MB): not needed to run
 datas = [(src, dest) for src, dest in datas if not src.endswith((".c", ".h", ".pxd", ".pyx"))]
 

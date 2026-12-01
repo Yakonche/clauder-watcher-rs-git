@@ -34,6 +34,8 @@ import ram
 import ram4
 import rom4
 import rom5
+import pokerus
+import shiny
 from ram4 import RAM0, RAM_LEN, MainSeriesDS
 from ds_common import COUNT_AT, gender_of, PARTY_AT, party_values, stats_of, text5, unshuffle
 from ds_boxes import GROWTH_AT
@@ -58,7 +60,8 @@ def decode(raw):
     v = party_values(raw, pid, 5)
     return {"pid": pid, "species": a["species"], "item": a["held_item"], "exp": a["exp"], "moves": b["moves"],
             "pp": b["pp"], "ot": a["ot_id"], "nick": text5(c["nickname"]), "status": v["status"], "level": v["level"],
-            "hp": v["hp"], "max_hp": v["max_hp"], "gender": gender_of(b), "stats": stats_of(v)}
+            "hp": v["hp"], "max_hp": v["max_hp"], "gender": gender_of(b), "stats": stats_of(v),
+            "pokerus": pokerus.state(block["D"]["pokerus"]), "shiny": shiny.from_ids(a["ot_id"], pid)}
 
 
 class Gen5Reader(MainSeriesDS):
@@ -288,7 +291,7 @@ class Gen5Reader(MainSeriesDS):
                         "level": m["level"], "hp": m["hp"], "max_hp": m["max_hp"], "status": ram.status_text((m["status"] & 0x7F | m["status"] >> 4 & 8)),
                         "types": self.types_of(m["species"]),   # (the ROM's base stats: only shown, no fight code reads them)
                         "exp": m["exp"], "exp_level": lo, "exp_next": hi, "stats": m["stats"], "moves": moves,
-                        "gender": m["gender"],
+                        "gender": m["gender"], "pokerus": m["pokerus"], "shiny": m["shiny"],
                         "item": self.name_of("items", m["item"]) if m["item"] else "", "slot": k, "move_ids": m["moves"]})
         self.last_party, self.blink = [{**m, "moves": [dict(v) for v in m["moves"]]} for m in out], None
         return out
@@ -466,7 +469,7 @@ class Gen5Reader(MainSeriesDS):
         self.rule = self.battle_rule(raw) if foes else None
         field = self.foe_field(raw) if foes else None
         if field:   # (only the ones on the field; a trainer's next ones wait in its party)
-            foes = [self.foe_by_at.get(h) or self.foe_entry(raw, h, self.foe_ot(raw, h)) for h in field]
+            foes = [self.foe_by_at.get(h) or self.foe_entry(raw, h, *self.foe_ids(raw, h)) for h in field]
             self.foe_at = list(field)
         self.fighters = self.front_fighters(raw) if foes else {}
         self.fight = (time.time(), mine, foes)
@@ -513,29 +516,31 @@ class Gen5Reader(MainSeriesDS):
                 self.fight_pp[m["pid"]] = [s for s in slots if s[0]]
                 self.fight_pp_ids[bid] = (m["pid"], self.fight_pp[m["pid"]])
             return
-        foe = self.foe_by_at.setdefault(h, self.foe_entry(raw, h, m["ot"]))
+        foe = self.foe_by_at.setdefault(h, self.foe_entry(raw, h, m["ot"], m["pid"]))
         if m["pid"] not in seen:
             seen.add(m["pid"])
             self.foe_at.append(h)
             foes.append(foe)
 
-    def foe_entry(self, raw, h, ot):
-        """An opponent's Pokémon as `enemies` lists it, from its battle structure at h (ot: its trainer's number)."""
+    def foe_entry(self, raw, h, ot, pid=None):
+        """An opponent's Pokémon as `enemies` lists it, from its battle structure at h (ot: its trainer's number, pid:
+        its personality; a wild one carries the player's number: shiny.from_ids holds on it)."""
         species, top, hp, level = (BATTLE_POKEMON5.get(raw, k, h) for k in ("species", "max_hp", "hp", "level"))
         whole = h + self.BATTLE_READ <= len(raw)
         return {"species": self.name_of("species", species).upper(), "dex": species, "ot": ot,
                 "level": level, "hp": hp, "max_hp": top,
                 "types": self.types_of(species),
                 "status": self.battle_status(raw, h) if whole else "",
-                "turns": BATTLE_POKEMON5.get(raw, "turns", h) if whole else None}
+                "turns": BATTLE_POKEMON5.get(raw, "turns", h) if whole else None,
+                "shiny": ot is not None and pid is not None and shiny.from_ids(ot, pid)}
 
     @staticmethod
-    def foe_ot(raw, h):
-        """The trainer's number of the Pokémon whose battle structure is at h (its copy in the battle's party), None
-        when it does not read."""
+    def foe_ids(raw, h):
+        """(its trainer's number, its personality) of the Pokémon whose battle structure is at h (its copy in the
+        battle's party), (None, None) when it does not read."""
         at = BATTLE_POKEMON5.get(raw, "pokemon", h) - RAM0
         m = decode(raw[at:at + MON]) if 0 <= at <= len(raw) - MON else None
-        return m["ot"] if m else None
+        return (m["ot"], m["pid"]) if m else (None, None)
 
     @staticmethod
     def battle_rule(raw):

@@ -6,6 +6,8 @@ and their French names: data/gen3/*.json (extracted by pokebot-gen3).
 """
 import games
 import numpy as np
+import pokerus
+import shiny
 
 # the module-level names (constants, tables, decode, data_table...) and the reader's parts: ram3_*.py; every
 # name stays readable as ram3.X
@@ -305,7 +307,8 @@ class Gen3Reader(WorldMixin, TextMixin, MenusMixin, BagMixin, RegionMapMixin, De
             "nature": self.local(nature),
             "nature_effect": NATURE_EFFECT.get(personality % 25, ""),
             "item": self.local(self.items[item]) if 0 < item < len(self.items) else "",
-            "gender": gender3(sp, personality),
+            "gender": gender3(sp, personality), "shiny": shiny.from_ids(ot_id, personality),
+            "pokerus": pokerus.state(sub["M"]["pokerus"]),
         }
 
     def party(self):
@@ -417,7 +420,8 @@ class Gen3Reader(WorldMixin, TextMixin, MenusMixin, BagMixin, RegionMapMixin, De
                 "nature": self.local(self.natures[personality % 25]),
                 "nature_effect": NATURE_EFFECT.get(personality % 25, ""),
                 "item": self.local(self.items[item]) if 0 < item < len(self.items) else "",
-                "gender": gender3(self.species[species_id], personality)}
+                "gender": gender3(self.species[species_id], personality),
+                "shiny": shiny.from_ids(bm["otId"], personality)}   # (a wild one carries the player's ids)
 
     def menu(self):
         """Which input menu waits for the player, if any."""

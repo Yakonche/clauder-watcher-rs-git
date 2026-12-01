@@ -453,7 +453,7 @@ fn bubble(ctx: &egui::Context, at: egui::Pos2, m: &Value, lang: &str) {
         lines.push((format!("{} {item}", word(lang, "objet :", "item:")), col::GREY));
     }
     if m["shiny"].as_bool() == Some(true) {
-        lines.push((word(lang, "chromatique", "shiny").to_string(), col::GOLD));
+        lines.push((word(lang, "Shiny", "Shiny").to_string(), col::GOLD));
     }
     if egg {
         lines.push((format!("{} {}", word(lang, "pas encore éclos :", "not hatched yet:"), name(m, lang)), col::GREY));

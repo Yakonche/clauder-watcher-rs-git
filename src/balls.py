@@ -340,14 +340,17 @@ def chance(f, mult, add=0, hp=None, status=None, key=None):
     return chance34(rate, round(mult * 10), hp, foe["max_hp"], status)
 
 
-def pick(rws):
+def pick(rws, rare=False):
     """The ball `catch` throws by itself: the best chance; among the balls within a few points of it, the cheapest
-    (one that cannot be bought counts as dear), then the one owned in the greatest number. Never the Master Ball."""
+    (one that cannot be bought counts as dear), then the one owned in the greatest number. A shiny (`rare`): the best
+    chance whatever it costs (the cheaper one only between equal chances). Never the Master Ball."""
     rws = [r for r in rws if r["key"] != "master" and (r["key"] != "park" or len(rws) == 1)]   # (Pal Park's own)
     if not rws:
         return None
     if len(rws) == 1:   # (the Safari Zone's single row, its chance maybe not read)
         return rws[0]
+    if rare:
+        return max(rws, key=lambda r: (r["chance"], -(r["price"] or 10 ** 6), r["qty"]))
     best = max(r["chance"] for r in rws)
     near = [r for r in rws if r["chance"] >= best - CLOSE and r["chance"] >= best * 0.8]
     return min(near, key=lambda r: (r["price"] or 10 ** 6, -r["chance"], -r["qty"]))
@@ -465,7 +468,7 @@ def info(g, st):
     rws = rows(f)
     if not rws:
         return None
-    picked = pick(rws)
+    picked = pick(rws, rare=bool(st["enemy"].get("shiny")))
     return {"facts": f, "rows": rws, "pick": picked, "lines": lines(f, rws, picked)}
 
 

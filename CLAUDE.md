@@ -952,15 +952,44 @@ Sky (European ROM):
 - `owned` on opponents (`Game.mark_owned`); `ENEMY` lines end "déjà capturé" / "JAMAIS CAPTURÉ"; `./g state` lists every
   ENEMY.
 - The agent never gets the hidden part: `games.hide_foes` keeps what the battle screen shows (species, nick, dex, level,
-  HP, status, types), applied to every `handle` reply and in play.py (speed and sound answer with a full peek); only
+  HP, status, types, owned, shiny), applied to every `handle` reply and in play.py (speed and sound answer with a full peek); only
   window peeks carry moves, stats, ability, nature, item.
 - `foe_party` (only `battle` = 2, party order, `ram.ball_state`): Gen 1 `wEnemyMons`, Gen 2 `wOTPartyMons`, Gen 3
   gEnemyParty. Gen 4: battle type u32 before the context pointer (bit 3 partner, 4 two foes); four `Party *` at +0x38
   (`copy_ptr`), [3] valid only with bit 3/4; values from battle data (XOR by PID unless decrypted flag); a failed read
   keeps the last per PID. Gen 5: one 0x224-byte struct per mon of every party; +0x19 = 6 × client + index (12..17 foe;
   18..23 assumed); moves at +0x104 stored twice (test writes set both).
-- `unowned_guard` (server.py) refuses `fight`/`run` against never-caught species (`fight k force` / `run force` bypass);
-  status moves allowed; `fight k` passes when the `reader.max_damage(k, i)` bound < foe HP (None = refused).
+- `unowned_guard` (game_battle.py) refuses `fight`/`run` against never-caught species and wild shinies (`fight k
+  force` / `run force` bypass); status moves allowed; `fight k` passes when the `reader.max_damage(k, i)` bound < foe
+  HP (None = refused).
+- Shiny (`shiny.py`, the games' own tests): Gen 2 DVs (defence = speed = special = 10, attack bit 1), Gen 3-5
+  otId / personality xor < 8 (a wild one carries the player's ids). On boxes, the team (Gen 2, 3) and opponents
+  (Gen 2 wEnemyMon DVs, Gen 3 gBattleMons otId, Gen 4 BATTLE_MON ot_id, Gen 5 the battle party copy's pid / ot).
+  `hide_foes` keeps `shiny` (the screen shows it); the ENEMY line says "★ CHROMATIQUE" (`play.shiny_note`);
+  `balls.pick(rare=True)` takes the best chance whatever the price (never the Master Ball). Checked live in a dev
+  copy: Crystal's red Gyarados (Lake of Rage, really shiny), an Emerald Skarmory made shiny in its battle copy; Gen
+  4/5 not live (no wild-battle state). Template rule: catch a wild shiny always, `save chromatique-<espèce>`.
+  Cards: three twinkling gold stars (`cards.rs shiny_sparkles`, a 1.4 s cycle, repaint every 40 ms while shown),
+  no word; the box bubble writes "Shiny" (FR and EN).
+- Shiny pictures (`icons.py`: `<dex>s.png` / `<dex>sb.png` beside the normal ones, the `shiny` file says they are
+  written; `icons.path(name, dex, shiny)`, used by `dress` and boxes; the window needs no change). Gen 2: the same
+  front pics with PokemonPalettes' shiny pair (+4). Gen 3-5: the PARTY ICON recoloured (the owner's choice: never
+  the battle sprite), these games having no shiny icon: `recolour` gives each icon colour the shiny colour of the
+  nearest normal battle colour (weighted RGB 3/4/2; tried opponent / hue-weighted spaces: worse, Gyarados brown);
+  Gen 3 also leaves out battle colours under 2 % of the front pic (`icons_shiny3.colour_use`: Charizard's orange
+  otherwise lands on its flame). Palettes per generation: `icons_shiny3` (gMonPaletteTable / gMonShinyPaletteTable
+  found by content, tags species / species + 500, LZ77), `icons_shiny4` (pokegra narc: 6 files a species, normal 4,
+  shiny 5; Pt's ROM also has D/P's archive: pl_ first), `icons_shiny5` (a/0/0/4: 20 files a species, normal 18,
+  shiny 19). Approximation, not the games' art: Lucario's dark icon stays dark. All installed games: every species
+  has its shiny picture, 1-2 s a game. Spec hidden imports list the three modules (imported by name).
+- TRAP (agents): `server.Game()` always calls `icons.build(name)`, CLAUDE_POKEMON_NO_ICONS only guards item_icons:
+  a dev copy's Game writes the live data\icons through its junction (Gen 3 agent, Dec 2026). Disable icons.build or
+  point icons.ICONS elsewhere in agent scripts.
+- Pokérus (`pokerus.py`: high nibble strain, low nibble days left; 0 never, days > 0 infected, strain and no days
+  cured): on the team's cards (Gen 2 party_struct MON_PKRUS, Gen 3 misc substructure, Gen 4/5 block D, now
+  decrypted by `ds_common.unshuffle`). Card: an outlined violet "PKRS" while infected (a filled lavender pill read as
+  the Flying type), a small violet smiling face once cured (`pokerus_cured`). Checked on a dev copy's Crystal save
+  with the bytes set (none of the four autosaves has it).
 - Damage bounds: Gen 3 damage.py; Gen 1/2 damage12.py (TRAP: Gen 2 badge type boost +1/8, in no RAM stat); DS
   damage_ds.py (move tables from narc; weather Gen 4 BattleContext +0x180, Gen 5 "btl_field.c" block). TRAPS Gen 5:
   items/abilities written mid-battle do nothing; two weather copies.

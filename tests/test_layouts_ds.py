@@ -226,7 +226,8 @@ class Decode(unittest.TestCase):
         m = ds_common.decode(raw)
         self.assertEqual(m, {"pid": pid, "species": 25, "item": 155, "exp": 135, "moves": [84, 45, 0, 0],
                              "pp": [30, 40, 0, 0], "nick": "PIKA", "status": 0x88, "level": 5, "hp": 19, "max_hp": 20,
-                             "gender": 1, "stats": {"ATK": 11, "DEF": 9, "SPD": 14, "SPC": 10, "SPD_DEF": 10}})
+                             "gender": 1, "stats": {"ATK": 11, "DEF": 9, "SPD": 14, "SPC": 10, "SPD_DEF": 10},
+                             "pokerus": None, "shiny": False})   # (block D all zero: never had Pokérus)
         box = ds_boxes.decode_box(raw[:136])
         self.assertEqual(box["ivs"], [31, 30, 29, 1, 2, 3])
         self.assertEqual((box["evs"], box["ability"], box["pp_ups"], box["nature"], box["egg"]),

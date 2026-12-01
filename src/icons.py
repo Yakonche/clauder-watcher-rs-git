@@ -37,6 +37,12 @@ import rom4
 
 ICONS = games.DATA / "icons"
 SHADES = [(255, 255, 255, 0), (168, 168, 168, 255), (88, 88, 88, 255), (16, 16, 16, 255)]
+# shiny pictures: <dex>s.png / <dex>sb.png, the `shiny` file says they were written (Gen 2-5); Gen 3-5's front pics
+# in the shiny palette come from one module per generation
+SHINY_SUFFIX = "s"
+SHINY_DONE = "shiny"
+SHINY_MODULES = {3: "icons_shiny3", 4: "icons_shiny4", 5: "icons_shiny5"}
+GEN2_SHINY_PAIR = 4   # PokemonPalettes: a species' 8 bytes, its shiny pair of colours after the normal one
 
 
 @lru_cache(None)
@@ -54,7 +60,13 @@ def names(dex):
     return _names().get(dex, {})
 
 
-def path(name, dex):
+def path(name, dex, shiny=False):
+    """A species' picture for the window's cards (<dex>.png, its second frame <dex>b.png beside it); a shiny one: its
+    shiny picture (<dex>s.png, <dex>sb.png: SHINY_SUFFIX) when the game has one written, else the normal one."""
+    if shiny:
+        p = ICONS / name / f"{dex}{SHINY_SUFFIX}.png"
+        if p.exists():
+            return str(p)
     p = ICONS / name / f"{dex}.png"
     return str(p) if p.exists() else None
 
@@ -382,11 +394,11 @@ def gen2_pic_bank(name, rom, bank):
     raise ValueError("FixPicBank: unknown code")
 
 
-def gen2_fronts(name, rom):
+def gen2_fronts(name, rom, shiny=False):
     """{dex: (first, second)}: each species' front pic (PokemonPicPointers: front bank + pointer, back bank +
     pointer; Unown: UnownPicPointers, its first letter), LZ-compressed 2bpp tiles in columns, the animation's frames
-    after the first (only that one used); its size in the base data (+17, nybbles); its normal palette (PokemonPalettes:
-    8 bytes a species from 0, normal then shiny, 2 colours each between white and black)."""
+    after the first (only that one used); its size in the base data (+17, nybbles); its palette (PokemonPalettes:
+    8 bytes a species from 0, the normal pair of colours then the shiny one (`shiny`), between white and black)."""
     ptrs = gb_offset(name, "PokemonPicPointers")
     unown = gb_offset(name, "UnownPicPointers")
     base = gb_offset(name, "BaseData")
@@ -403,7 +415,8 @@ def gen2_fronts(name, rom):
                 continue
             tiles = [tile_2bpp(data[16 * k:16 * k + 16]) for k in range(w * h)]
             idx = np.hstack([np.vstack(tiles[c * h:c * h + h]) for c in range(w)])
-            middle = [bgr555(_gb_word(rom, pals + 8 * dex + 2 * c)) for c in (0, 1)]
+            pair = pals + 8 * dex + (GEN2_SHINY_PAIR if shiny else 0)   # (2 colours, 2 bytes each)
+            middle = [bgr555(_gb_word(rom, pair + 2 * c)) for c in (0, 1)]
             colours = [(255, 255, 255, 255)] + middle + [(0, 0, 0, 255)]
             out[dex] = front_frames(idx, colours)
         except (ValueError, IndexError):
@@ -573,18 +586,64 @@ def frames(name):
     return [str(p) for p in paths]
 
 
+def shiny_pics(name, gen, rom=None, pics=None):
+    """{dex: (first, second)} of the shiny pictures ({} when the ROM gives none; None when this generation has no
+    shiny pictures here: Gen 1, or its module is missing). Gen 2: the same front pics in the shiny pair of colours;
+    Gen 3-5: the party icons (`pics`, both frames) recoloured with the species' shiny battle palette (`recolour`:
+    these games have no shiny icon), the palettes from that generation's module (`palettes(name)`)."""
+    if gen == 2:
+        return gen2_fronts(name, rom, shiny=True)
+    if gen not in SHINY_MODULES:
+        return None
+    import importlib
+    try:
+        module = importlib.import_module(SHINY_MODULES[gen])
+    except ImportError:
+        return None
+    pals = module.palettes(name)
+    use = module.colour_use(name) if hasattr(module, "colour_use") else {}
+    return {dex: tuple(recolour(img, *pals[dex], use.get(dex)) for img in frames) for dex, frames in (pics or {}).items()
+            if dex in pals}
+
+
+RECOLOUR_DETAIL = 0.02   # a battle colour covering less than this share of the front pic: a detail (recolour's `use`)
+
+
+def recolour(img, normal, shiny, use=None):
+    """A party icon in shiny colours. Gen 3-5 have none (a shiny's icon is the normal one): each colour of the icon
+    takes the shiny colour of the battle palette's entry nearest to it (`normal`, `shiny`: the species' 16 battle
+    colours, index 0 the background, left out), so a blue Gyarados icon turns red as its battle sprite does. `use`
+    (16 pixel counts of the front pic, Gen 3's icons_shiny3.colour_use): the colours of small details (eyes, flame
+    tips) are left out, a body colour landing on them otherwise (Gen 3 Charizard's orange on its flame's red)."""
+    rgba = np.asarray(img.convert("RGBA")).copy()
+    pal = np.array(normal[1:], np.int32)
+    out = np.array(shiny[1:], np.uint8)
+    drawn = rgba[:, :, 3] > 0
+    colours, inverse = np.unique(rgba[drawn][:, :3], axis=0, return_inverse=True)
+    # nearest by a weighted distance (green counts most, then red: closer to how the eye tells colours apart)
+    d = (((colours[:, None, :].astype(np.int32) - pal[None, :, :]) ** 2) * np.array([3, 4, 2])).sum(axis=2)
+    counts = np.array((use or [0] * 16)[1:16], float)
+    if counts.sum():
+        d[:, counts < RECOLOUR_DETAIL * counts.sum()] += 10 ** 9
+    rgba[drawn, :3] = out[d.argmin(axis=1)][inverse.ravel()]
+    return Image.fromarray(rgba, "RGBA")
+
+
 def build(name, force=False):
     """Write the icons of a game (once: the `frames2` file says both frames are there; a folder from before the
     second frames is written again; Gen 1 / Gen 2: the `fronts` file says they are the front pics, a folder of the
-    older party icons is written again). Returns how many there are."""
+    older party icons is written again; Gen 2-5: the `shiny` file says the shiny pictures are there). Returns how
+    many there are."""
     folder = ICONS / name
     gen = games.GAMES[name]["gen"]
-    done = (folder / "frames2").exists() and (gen > 2 or (folder / "fronts").exists())
+    done = ((folder / "frames2").exists() and (gen > 2 or (folder / "fronts").exists())
+            and (gen == 1 or (folder / SHINY_DONE).exists()))
     if done and not force:
-        return len([p for p in folder.glob("*.png") if not p.stem.endswith("b")])
+        return len([p for p in folder.glob("*.png") if not p.stem.endswith(("b", SHINY_SUFFIX))])
     nds = games.GAMES[name]["platform"] == "nds"
     if games.GAMES[name].get("blind") or nds and gen not in DS_ARCHIVES:
         return 0  # (Mystery Dungeon has no icons of this kind)
+    rom = None
     if nds:
         pics = ds(name, gen)
     else:
@@ -599,9 +658,18 @@ def build(name, force=False):
     for dex, (img, second) in pics.items():
         img.save(folder / f"{dex}.png")
         second.save(folder / f"{dex}b.png")
+    try:
+        shiny = shiny_pics(name, gen, rom, pics)
+    except Exception:  # noqa: BLE001  (no shiny pictures: a shiny keeps the normal one)
+        shiny = {}
+    for dex, (img, second) in (shiny or {}).items():
+        img.save(folder / f"{dex}{SHINY_SUFFIX}.png")
+        second.save(folder / f"{dex}{SHINY_SUFFIX}b.png")
     (folder / "frames2").write_text("", encoding="utf-8")
     if gen <= 2:
         (folder / "fronts").write_text("", encoding="utf-8")
+    if shiny is not None:   # (a generation whose module was missing is written again once it is there)
+        (folder / SHINY_DONE).write_text("", encoding="utf-8")
     return len(pics)
 
 

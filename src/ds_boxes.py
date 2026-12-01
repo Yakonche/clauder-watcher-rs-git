@@ -4,6 +4,7 @@ import numpy as np
 
 import games
 import rom4
+import shiny
 from ds_common import gender_of, text4, text5, unshuffle
 from ds_layouts import BOX_POKEMON, PERSONAL
 from reader import exp_curve
@@ -33,7 +34,7 @@ def decode_box(raw, gen=4):
     iv, ot = b["ivs"], a["ot_id"]
     return {"pid": pid, "species": a["species"], "item": a["held_item"], "exp": a["exp"], "nick": nick,
             "egg": bool(iv >> 30 & 1), "gender": gender_of(b),
-            "shiny": (ot & 0xFFFF ^ ot >> 16 ^ pid >> 16 ^ pid & 0xFFFF) < 8,
+            "shiny": shiny.from_ids(ot, pid),
             # (the whole card: moves, PP and PP ups, IVs and EVs (HP, attack, defence, speed, special attack,
             # special defence), ability, nature: Gen 4 the personality's, Gen 5 its own byte)
             "moves": b["moves"], "pp": b["pp"], "pp_ups": b["pp_ups"],

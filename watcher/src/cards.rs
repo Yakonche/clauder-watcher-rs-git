@@ -628,6 +628,53 @@ fn party_ball(p: &Painter, c: egui::Pos2, r: f32, state: &str) {
     p.circle_stroke(c, r * 0.32, Stroke::new((r * 0.16).max(1.0), line));
 }
 
+/// A shiny's mark: three gold four-point stars twinkling out of step (the sparkles the games show as a shiny comes
+/// out), in a `size` square from `at`; returns its right edge. Keeps the window repainting while one is shown.
+fn shiny_sparkles(p: &Painter, at: egui::Pos2, size: f32) -> f32 {
+    let t = p.ctx().input(|i| i.time) as f32;
+    p.ctx().request_repaint_after(std::time::Duration::from_millis(40));
+    // (centre as a share of the square, radius as a share of its side, phase)
+    for (x, y, r, phase) in [(0.42, 0.58, 0.40, 0.0), (0.86, 0.22, 0.20, 2.1), (0.12, 0.16, 0.15, 4.2)] {
+        let twinkle = 0.5 + 0.5 * (t * std::f32::consts::TAU / 1.4 + phase).sin();   // (0..1, a 1.4 s cycle)
+        let c = at + vec2(x * size, y * size);
+        let rad = r * size * (0.55 + 0.45 * twinkle);
+        star4(p, c, rad, col::GOLD.gamma_multiply(0.6 + 0.4 * twinkle));
+        if r > 0.3 {
+            p.circle_filled(c, rad * 0.18, Color32::from_white_alpha((150.0 + 105.0 * twinkle) as u8));   // (its glint)
+        }
+    }
+    at.x + size
+}
+
+/// A four-point star (not convex: drawn as triangles from its centre), centre c, radius r.
+fn star4(p: &Painter, c: egui::Pos2, r: f32, colour: Color32) {
+    let k = r * 0.3;
+    let pts = [c + vec2(0.0, -r), c + vec2(k, -k), c + vec2(r, 0.0), c + vec2(k, k), c + vec2(0.0, r), c + vec2(-k, k), c + vec2(-r, 0.0), c + vec2(-k, -k)];
+    for i in 0..8 {
+        p.add(egui::Shape::convex_polygon(vec![c, pts[i], pts[(i + 1) % 8]], colour, Stroke::NONE));
+    }
+}
+
+/// The Pokérus pill's colour (the games' summary pages write PKRS in purple).
+const PKRS: Color32 = Color32::from_rgb(0xd0, 0x70, 0xf0);
+
+/// A Pokémon cured of Pokérus: a small purple smiling face (the summary page's mark from Gen 3), centre c, radius r.
+fn pokerus_cured(p: &Painter, c: egui::Pos2, r: f32) {
+    let ink = Color32::from_rgb(0x2a, 0x1a, 0x38);
+    p.circle_filled(c, r, PKRS);
+    p.circle_stroke(c, r, Stroke::new((r * 0.12).max(1.0), ink));
+    for dx in [-0.35, 0.35] {
+        p.circle_filled(c + vec2(dx * r, -0.25 * r), (r * 0.13).max(1.0), ink);
+    }
+    let smile: Vec<egui::Pos2> = (0..=10)
+        .map(|k| {
+            let a = std::f32::consts::PI * (0.15 + 0.7 * k as f32 / 10.0);
+            pos2(c.x + 0.5 * r * a.cos(), c.y + 0.05 * r + 0.45 * r * a.sin())
+        })
+        .collect();
+    p.add(egui::Shape::line(smile, Stroke::new((r * 0.14).max(1.0), ink)));
+}
+
 fn card_height(mon: &Value, s: f32, is_enemy: bool, open: bool, balls: usize) -> f32 {
     let (pad, line) = (10.0 * s, 22.0 * s);
     let txt = |k: &str| mon[k].as_str().unwrap_or("").to_string();
@@ -858,7 +905,19 @@ fn card(
         cx = pen.pill(cx + 4.0, cy + 3.0, label, c, f_tiny.clone(), 17.0 * s, 6.0, Color32::BLACK) + 5.0;
     }
     if mon["shiny"].as_bool() == Some(true) {
-        pen.pill(cx + 4.0, cy + 3.0, tr(lang, "chromatique", "shiny", "いろちがい"), col::GOLD, f_tiny.clone(), 17.0 * s, 6.0, Color32::BLACK);
+        cx = shiny_sparkles(pen.p, pos2(cx + 4.0, cy + 1.0), 21.0 * s) + 1.0;
+    }
+    // Pokérus (src/pokerus.py): "PKRS" while infected, a smiling face once cured, as the game's summary page
+    match mon["pokerus"].as_str() {
+        Some("infected") => {
+            // (an outline: a filled lavender pill read as the Flying type's)
+            let (h, pad) = (17.0 * s, 6.0);
+            let r = Rect::from_min_size(pos2(cx + 4.0, cy + 3.0), vec2(pen.width("PKRS", f_tiny.clone()) + 2.0 * pad, h));
+            pen.p.rect_stroke(r, h / 2.0, Stroke::new((1.6 * s).max(1.0), PKRS), StrokeKind::Inside);
+            pen.text(r.left() + pad, r.center().y, "PKRS", f_tiny.clone(), PKRS);
+        }
+        Some("cured") => pokerus_cured(pen.p, pos2(cx + 4.0 + 8.5 * s, cy + 3.0 + 8.5 * s), 8.0 * s),
+        _ => {}
     }
     cy += line + 4.0 * s;
     // HP
