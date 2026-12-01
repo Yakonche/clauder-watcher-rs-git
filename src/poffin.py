@@ -30,9 +30,13 @@ import numpy as np
 
 import games
 import lang
+import menus
 import rom4
 
 RAM0, RAM_LEN = 0x02000000, 0x400000
+# the bag screen's berry list (one row a press, it scrolls) and the table's 4-line menu (it wraps: never used): up / down
+BERRIES = menus.Menu()
+SOLO = menus.Menu(4)
 USED = 0x5544                   # a heap block in use ("UD"), its header 0x20 bytes before the data
 SIZE = {"pt": 0x1614, "dp": 0x15F8}   # the cooking struct's block size (header word +4)
 POT = 0x29C                     # the pot inside the cooking struct
@@ -92,15 +96,21 @@ def poffin_names(g):
         try:
             rom = rom4.Rom(games.rom_path(g.name))
             data = next((d for d in (rom.file(p) for p in rom4.ARCHIVES) if d), None)
-            for blob in rom4.narc(data) if data else []:
-                first = rom4.strings(blob, 0)
-                if first and "offin" in first[0] and len(rom4.strings(blob)) == 29:
-                    found = rom4.strings(blob)
-                    break
+            found = names_in(data)
         except (OSError, ValueError):
             pass
         _NAMES[g.name] = found
     return _NAMES[g.name]
+
+
+def names_in(data):
+    """poffin_names' look in the ROM's text archive (data, None): the first text file of 29 strings whose first is a
+    Poffin's; [] when none."""
+    for blob in rom4.narc(data) if data else []:
+        first = rom4.strings(blob, 0)
+        if first and "offin" in first[0] and len(rom4.strings(blob)) == 29:
+            return rom4.strings(blob)
+    return []
 
 
 def case_records(r):
@@ -204,20 +214,21 @@ def move_cursor(g, target, rows):
             place = now
             if moved.any():
                 cands, still = cands[moved | (now[cands] == 1)], 0
-            else:
-                still += 1
-                if still >= 2:
-                    break
+                continue
+            still += 1
+            if still >= 2:
+                break
         cands = cands[place[cands] == 1]
         if not len(cands):
             return False
         cur = 0
-    lost = 0
-    for _ in range(2 * rows + 8):
-        if cur == target:
-            return True
-        step = 1 if target > cur else -1
-        g.run_seq(f"{'down' if step > 0 else 'up'} wait6")
+    at = {"cur": cur, "cands": cands, "place": place, "lost": 0}
+
+    def go(key):
+        """One press, the cursor followed in the pairs that move with it; False once lost for good."""
+        step = 1 if key == "down" else -1
+        g.run_seq(f"{key} wait6")
+        cands, place = at["cands"], at["place"]
         now, ok2 = _pairs(g.r)
         moved = cands[(now[cands] - place[cands] == step) & ok2[cands]]
         if not len(moved):
@@ -225,13 +236,11 @@ def move_cursor(g, target, rows):
             now, ok2 = _pairs(g.r)
             moved = cands[(now[cands] - place[cands] == step) & ok2[cands]]
         if not len(moved):
-            lost += 1   # (a key taken during the list's scrolling is lost: once more)
-            if lost > 3:
-                return False   # (an edge, or the cursor lost)
-            continue
-        cands, place = moved, now
-        cur = int(place[cands[0]]) - 1
-    return cur == target
+            at["lost"] += 1   # (a key taken during the list's scrolling is lost: once more)
+            return at["lost"] <= 3   # (an edge, or the cursor lost)
+        at["cands"], at["place"] = moved, now
+        at["cur"] = int(now[moved[0]]) - 1
+    return menus.drive(lambda: at["cur"], go, target, menu=BERRIES, tries=2 * rows + 8, final=True).ok
 
 
 def choose_berry(g, want):
@@ -416,7 +425,7 @@ def command(g, cmd):
             return (f"le curseur du menu {solo[1]} n'a pas été trouvé : mets-le sur {solo[1]} (regarde l'image), "
                     "press a, puis ./g poffin <baie> quand le SAC des baies est ouvert")
         before = case_records(r)
-        g.run_seq(" ".join(["up wait6"] * row + ["wait10 a"]))
+        g.run_seq(" ".join([f"{k} wait6" for k in menus.plan(SOLO, row, 0)] + ["wait10 a"]))
         if not bag_up(g):
             return f"{solo[1]} choisi, mais le SAC des baies n'est pas venu : regarde l'image"
         why = choose_berry(g, want)

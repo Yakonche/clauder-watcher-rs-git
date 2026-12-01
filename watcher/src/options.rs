@@ -188,21 +188,7 @@ pub fn view(ui: &mut egui::Ui, g: &Value, lang: &str, st: &mut OptState, icon: I
     st.sent.retain(|id, w| value_of(id).is_some_and(|v| v != *w));
     let mut send = false;
     if !st.tested && std::env::var("CLAUDE_POKEMON_SNAPSHOT").is_ok() {
-        // test (snapshot mode only): OPEN=options-change changes the first option and the frame (or the last
-        // option), OPEN=options-send also clicks "Envoyer l'ordre"
-        st.tested = true;
-        let v = std::env::var("CLAUDE_POKEMON_SNAPSHOT_OPEN").unwrap_or_default();
-        if v == "options-change" || v == "options-send" {
-            let n = items.len();
-            for (k, step) in [(0, 1), (items.iter().position(|it| it["id"] == "frame").unwrap_or(n - 1), 3)] {
-                let it = &items[k];
-                let count = it["choices"].as_array().map_or(1, |c| c.len()).max(1);
-                let now = it["value"].as_u64().unwrap_or(0) as usize;
-                st.wanted.insert(it["id"].as_str().unwrap_or("").to_string(), (now + step) % count);
-            }
-            st.wanted.retain(|id, w| value_of(id).is_some_and(|v| v != *w));
-            send = v == "options-send";
-        }
+        send = snapshot_test(st, items, value_of);
     }
 
     let full = ui.available_rect_before_wrap();
@@ -232,116 +218,7 @@ pub fn view(ui: &mut egui::Ui, g: &Value, lang: &str, st: &mut OptState, icon: I
         egui::ScrollArea::vertical().id_salt("options").auto_shrink([false, false]).show(ui, |ui| {
             let width = ui.available_width() - 10.0;
             for (row, it) in items.iter().enumerate() {
-                let id = it["id"].as_str().unwrap_or("").to_string();
-                let choices = it["choices"].as_array().cloned().unwrap_or_default();
-                if choices.is_empty() {
-                    continue;
-                }
-                let now = (it["value"].as_u64().unwrap_or(0) as usize).min(choices.len() - 1);
-                let wanted = st.wanted.get(&id).copied();
-                let pending = st.sent.get(&id).copied();
-                let mark_of = |k: usize| {
-                    if Some(k) == wanted {
-                        Mark::Wanted
-                    } else if Some(k) == pending && wanted.is_none() {
-                        Mark::Pending
-                    } else if k == now {
-                        if wanted.is_some() || pending.is_some() { Mark::GameOld } else { Mark::Game }
-                    } else {
-                        Mark::Plain
-                    }
-                };
-                // the option's name (its game words on hover), and its state at the right
-                let (hr, resp) = ui.allocate_exact_size(vec2(width, crate::fonts::px(SIZE) + 10.0), Sense::hover());
-                let p = ui.painter();
-                if row > 0 {
-                    // a thin rule between two options
-                    p.line_segment([pos2(hr.left(), hr.top() - 4.0), pos2(hr.right(), hr.top() - 4.0)], Stroke::new(1.0, hex(0x1f262f)));
-                }
-                let name = p.text(pos2(hr.left() + 2.0, hr.center().y), Align2::LEFT_CENTER, word(it, lang), bold(SIZE), col::LIGHT);
-                if lang != "jp" {
-                    p.text(pos2(name.right() + 10.0, hr.center().y), Align2::LEFT_CENTER, it["game"].as_str().unwrap_or(""), mono(11.0), col::DIM);
-                }
-                let state = if wanted.is_some() {
-                    Some((tr("modifié", "changed"), col::GOLD))
-                } else if pending.is_some() {
-                    Some((tr("envoyé, en attente", "sent, pending"), col::GOLD.gamma_multiply(0.7)))
-                } else {
-                    None
-                };
-                if let Some((t, c)) = state {
-                    p.text(pos2(hr.right(), hr.center().y), Align2::RIGHT_CENTER, t, mono(11.0), c);
-                }
-                resp.on_hover_text(format!("{}{}", tr("dans le jeu : ", "in the game: "), it["game"].as_str().unwrap_or("?")));
-                let mut pick: Option<usize> = None;
-                let images: Vec<&str> = it["images"].as_array().map(|a| a.iter().filter_map(|v| v.as_str()).collect()).unwrap_or_default();
-                if images.len() == choices.len() {
-                    // the frame: ◀ its picture ▶, the one wanted (or ordered, or the game's) shown
-                    let shown = wanted.or(pending).unwrap_or(now);
-                    let n = choices.len();
-                    let slot = vec2(112.0, 72.0);
-                    ui.allocate_ui_with_layout(vec2(width, slot.y), Layout::left_to_right(Align::Center), |ui| {
-                        ui.add_space(12.0);
-                        ui.spacing_mut().item_spacing.x = 8.0;
-                        let tip = tr("le cadre précédent / suivant", "the previous / next frame");
-                        let prev = chip(ui, "◀", Mark::Plain, tip).clicked();
-                        let (r, resp) = ui.allocate_exact_size(slot, Sense::click());
-                        let p = ui.painter();
-                        p.rect_filled(r, 6.0, hex(0x1b2129));
-                        if let Some((tex, [w, h])) = icon(images[shown]) {
-                            // a whole number of screen pixels per picture pixel
-                            let ppp = ui.ctx().pixels_per_point();
-                            let fit = ((slot.x - 12.0) * ppp / w as f32).min((slot.y - 12.0) * ppp / h as f32);
-                            let k = if fit >= 1.0 { fit.floor() } else { fit };
-                            let size = vec2(w as f32, h as f32) * k / ppp;
-                            let min = ((r.center() - size / 2.0).to_vec2() * ppp).round() / ppp;
-                            p.image(tex, Rect::from_min_size(min.to_pos2(), size), Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
-                        }
-                        let (edge, wide) = match mark_of(shown) {
-                            Mark::Wanted => (col::GOLD, 2.0),
-                            Mark::Pending => (col::GOLD.gamma_multiply(0.7), 1.5),
-                            _ => (col::CYAN, 1.5),
-                        };
-                        p.rect_stroke(r, 6.0, Stroke::new(wide, edge), StrokeKind::Inside);
-                        let next = chip(ui, "▶", Mark::Plain, tip).clicked();
-                        resp.on_hover_text(choices[shown]["game"].as_str().unwrap_or(""));
-                        ui.vertical(|ui| {
-                            let colour = if shown == now { col::CYAN } else { col::GOLD };
-                            ui.label(egui::RichText::new(format!("{}  ({}/{n})", word(&choices[shown], lang), shown + 1)).font(mono(13.0)).color(colour));
-                            if shown != now {
-                                let t = format!("{}{}", tr("dans le jeu : ", "in the game: "), word(&choices[now], lang));
-                                ui.label(egui::RichText::new(t).font(mono(11.5)).color(col::CYAN));
-                            }
-                        });
-                        if prev {
-                            pick = Some((shown + n - 1) % n);
-                        }
-                        if next {
-                            pick = Some((shown + 1) % n);
-                        }
-                    });
-                } else {
-                    ui.horizontal_wrapped(|ui| {
-                        ui.add_space(12.0);
-                        ui.spacing_mut().item_spacing = vec2(4.0, 4.0);
-                        for (k, c) in choices.iter().enumerate() {
-                            let tip = format!("{}{}", tr("dans le jeu : ", "in the game: "), c["game"].as_str().unwrap_or("?"));
-                            if chip(ui, word(c, lang), mark_of(k), &tip).clicked() {
-                                pick = Some(k);
-                            }
-                        }
-                    });
-                }
-                if let Some(k) = pick {
-                    // the game's own value: nothing to change (nor to wait for); else this one is wanted, ordered or not
-                    st.sent.remove(&id);
-                    if k == now {
-                        st.wanted.remove(&id);
-                    } else {
-                        st.wanted.insert(id.clone(), k);
-                    }
-                }
-                ui.add_space(9.0);
+                option_row(ui, row, it, width, lang, st, &mut *icon);
             }
         });
     }
@@ -390,4 +267,165 @@ pub fn view(ui: &mut egui::Ui, g: &Value, lang: &str, st: &mut OptState, icon: I
         return Some(order);
     }
     None
+}
+
+/// test (snapshot mode only): OPEN=options-change changes the first option and the frame (or the last
+/// option), OPEN=options-send also clicks "Envoyer l'ordre"; returns whether to send.
+fn snapshot_test(st: &mut OptState, items: &[Value], value_of: impl Fn(&str) -> Option<usize>) -> bool {
+    st.tested = true;
+    let v = std::env::var("CLAUDE_POKEMON_SNAPSHOT_OPEN").unwrap_or_default();
+    if v != "options-change" && v != "options-send" {
+        return false;
+    }
+    let n = items.len();
+    for (k, step) in [(0, 1), (items.iter().position(|it| it["id"] == "frame").unwrap_or(n - 1), 3)] {
+        let it = &items[k];
+        let count = it["choices"].as_array().map_or(1, |c| c.len()).max(1);
+        let now = it["value"].as_u64().unwrap_or(0) as usize;
+        st.wanted.insert(it["id"].as_str().unwrap_or("").to_string(), (now + step) % count);
+    }
+    st.wanted.retain(|id, w| value_of(id).is_some_and(|v| v != *w));
+    v == "options-send"
+}
+
+/// How choice `k` of an option is drawn: `now` the game's value, `wanted` / `pending` the choice wanted / ordered.
+fn mark_for(k: usize, now: usize, wanted: Option<usize>, pending: Option<usize>) -> Mark {
+    if Some(k) == wanted {
+        Mark::Wanted
+    } else if Some(k) == pending && wanted.is_none() {
+        Mark::Pending
+    } else if k == now {
+        if wanted.is_some() || pending.is_some() { Mark::GameOld } else { Mark::Game }
+    } else {
+        Mark::Plain
+    }
+}
+
+/// One option of the list (`row`: its place, a rule above all but the first): its name and state, then its choices
+/// (a frame's pictures, or a chip per choice); a click on one makes it wanted (or forgets the change).
+fn option_row(ui: &mut egui::Ui, row: usize, it: &Value, width: f32, lang: &str, st: &mut OptState, icon: IconOf) {
+    let id = it["id"].as_str().unwrap_or("").to_string();
+    let choices = it["choices"].as_array().cloned().unwrap_or_default();
+    if choices.is_empty() {
+        return;
+    }
+    let now = (it["value"].as_u64().unwrap_or(0) as usize).min(choices.len() - 1);
+    let wanted = st.wanted.get(&id).copied();
+    let pending = st.sent.get(&id).copied();
+    let mark_of = |k: usize| mark_for(k, now, wanted, pending);
+    // the option's name (its game words on hover), and its state at the right
+    let (hr, resp) = ui.allocate_exact_size(vec2(width, crate::fonts::px(SIZE) + 10.0), Sense::hover());
+    let p = ui.painter();
+    if row > 0 {
+        // a thin rule between two options
+        p.line_segment([pos2(hr.left(), hr.top() - 4.0), pos2(hr.right(), hr.top() - 4.0)], Stroke::new(1.0, hex(0x1f262f)));
+    }
+    let name = p.text(pos2(hr.left() + 2.0, hr.center().y), Align2::LEFT_CENTER, word(it, lang), bold(SIZE), col::LIGHT);
+    if lang != "jp" {
+        p.text(pos2(name.right() + 10.0, hr.center().y), Align2::LEFT_CENTER, it["game"].as_str().unwrap_or(""), mono(11.0), col::DIM);
+    }
+    let state = if wanted.is_some() {
+        Some((tr("modifié", "changed"), col::GOLD))
+    } else if pending.is_some() {
+        Some((tr("envoyé, en attente", "sent, pending"), col::GOLD.gamma_multiply(0.7)))
+    } else {
+        None
+    };
+    if let Some((t, c)) = state {
+        p.text(pos2(hr.right(), hr.center().y), Align2::RIGHT_CENTER, t, mono(11.0), c);
+    }
+    resp.on_hover_text(format!("{}{}", tr("dans le jeu : ", "in the game: "), it["game"].as_str().unwrap_or("?")));
+    let images: Vec<&str> = it["images"].as_array().map(|a| a.iter().filter_map(|v| v.as_str()).collect()).unwrap_or_default();
+    let pick = if images.len() == choices.len() {
+        // the frame: ◀ its picture ▶, the one wanted (or ordered, or the game's) shown
+        frame_picker(ui, &choices, &images, wanted.or(pending).unwrap_or(now), now, width, lang, mark_of, icon)
+    } else {
+        choice_chips(ui, &choices, lang, mark_of)
+    };
+    if let Some(k) = pick {
+        // the game's own value: nothing to change (nor to wait for); else this one is wanted, ordered or not
+        st.sent.remove(&id);
+        if k == now {
+            st.wanted.remove(&id);
+        } else {
+            st.wanted.insert(id.clone(), k);
+        }
+    }
+    ui.add_space(9.0);
+}
+
+/// A window frame's choices: ◀ the picture of choice `shown` ▶, its name (and the game's one when it differs);
+/// returns the choice an arrow picked.
+#[allow(clippy::too_many_arguments)]
+fn frame_picker(
+    ui: &mut egui::Ui,
+    choices: &[Value],
+    images: &[&str],
+    shown: usize,
+    now: usize,
+    width: f32,
+    lang: &str,
+    mark_of: impl Fn(usize) -> Mark,
+    icon: IconOf,
+) -> Option<usize> {
+    let mut pick: Option<usize> = None;
+    let n = choices.len();
+    let slot = vec2(112.0, 72.0);
+    ui.allocate_ui_with_layout(vec2(width, slot.y), Layout::left_to_right(Align::Center), |ui| {
+        ui.add_space(12.0);
+        ui.spacing_mut().item_spacing.x = 8.0;
+        let tip = tr("le cadre précédent / suivant", "the previous / next frame");
+        let prev = chip(ui, "◀", Mark::Plain, tip).clicked();
+        let (r, resp) = ui.allocate_exact_size(slot, Sense::click());
+        let p = ui.painter();
+        p.rect_filled(r, 6.0, hex(0x1b2129));
+        if let Some((tex, [w, h])) = icon(images[shown]) {
+            // a whole number of screen pixels per picture pixel
+            let ppp = ui.ctx().pixels_per_point();
+            let fit = ((slot.x - 12.0) * ppp / w as f32).min((slot.y - 12.0) * ppp / h as f32);
+            let k = if fit >= 1.0 { fit.floor() } else { fit };
+            let size = vec2(w as f32, h as f32) * k / ppp;
+            let min = ((r.center() - size / 2.0).to_vec2() * ppp).round() / ppp;
+            p.image(tex, Rect::from_min_size(min.to_pos2(), size), Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
+        }
+        let (edge, wide) = match mark_of(shown) {
+            Mark::Wanted => (col::GOLD, 2.0),
+            Mark::Pending => (col::GOLD.gamma_multiply(0.7), 1.5),
+            _ => (col::CYAN, 1.5),
+        };
+        p.rect_stroke(r, 6.0, Stroke::new(wide, edge), StrokeKind::Inside);
+        let next = chip(ui, "▶", Mark::Plain, tip).clicked();
+        resp.on_hover_text(choices[shown]["game"].as_str().unwrap_or(""));
+        ui.vertical(|ui| {
+            let colour = if shown == now { col::CYAN } else { col::GOLD };
+            ui.label(egui::RichText::new(format!("{}  ({}/{n})", word(&choices[shown], lang), shown + 1)).font(mono(13.0)).color(colour));
+            if shown != now {
+                let t = format!("{}{}", tr("dans le jeu : ", "in the game: "), word(&choices[now], lang));
+                ui.label(egui::RichText::new(t).font(mono(11.5)).color(col::CYAN));
+            }
+        });
+        if prev {
+            pick = Some((shown + n - 1) % n);
+        }
+        if next {
+            pick = Some((shown + 1) % n);
+        }
+    });
+    pick
+}
+
+/// An option's choices as chips, drawn by their marks; returns the one clicked.
+fn choice_chips(ui: &mut egui::Ui, choices: &[Value], lang: &str, mark_of: impl Fn(usize) -> Mark) -> Option<usize> {
+    let mut pick: Option<usize> = None;
+    ui.horizontal_wrapped(|ui| {
+        ui.add_space(12.0);
+        ui.spacing_mut().item_spacing = vec2(4.0, 4.0);
+        for (k, c) in choices.iter().enumerate() {
+            let tip = format!("{}{}", tr("dans le jeu : ", "in the game: "), c["game"].as_str().unwrap_or("?"));
+            if chip(ui, word(c, lang), mark_of(k), &tip).clicked() {
+                pick = Some(k);
+            }
+        }
+    });
+    pick
 }

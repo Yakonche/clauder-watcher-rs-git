@@ -215,6 +215,31 @@ fn message(s: &str, l: L) -> Option<String> {
     None
 }
 
+/// A ./g answer ("←" line): what its lines are (status line, enemy, message, error), else that it is the answer
+/// sent back to Claude.
+fn answer(body: &str, l: L, out: &mut Vec<String>) {
+    for (i, line) in body.lines().enumerate() {
+        let s = line.trim();
+        let e = if i == 0 && status_line(s, l).is_some() {
+            status_line(s, l)
+        } else if s.starts_with("ENEMY") {
+            Some(t(l, "le Pokémon adverse : espèce, types, niveau, PV", "the opposing Pokémon: species, types, level, HP", "あいての ポケモン：しゅるい・タイプ・レベル・HP"))
+        } else if s.starts_with(">>") {
+            message(s, l)
+        } else if s.starts_with("ERROR") {
+            Some(t(l, "erreur renvoyée par le jeu", "error from the game", "ゲームからの エラー"))
+        } else {
+            None
+        };
+        if let Some(e) = e {
+            out.push(e);
+        }
+    }
+    if out.is_empty() {
+        out.push(t(l, "réponse renvoyée à Claude", "answer sent back to Claude", "Claude への こたえ"));
+    }
+}
+
 /// The explanation of one feed line (its mark and text), or None when there is nothing useful to say.
 pub fn explain(mark: &str, body: &str, lang: &str) -> Option<String> {
     let l = match lang {
@@ -232,28 +257,7 @@ pub fn explain(mark: &str, body: &str, lang: &str) -> Option<String> {
         // (the window writes its lines in its own language: French or English)
         "♦" if ["ordre", "order", "immediate order"].iter().any(|w| body.to_lowercase().starts_with(w)) => out.push(t(l, "ton ordre, transmis à Claude", "your order, passed to Claude", "あなたの めいれい（Claude に つたえた）")),
         "♦" => out.push(t(l, "Claude utilise un outil", "Claude uses a tool", "Claude が ツールを つかう")),
-        "←" => {
-            for (i, line) in body.lines().enumerate() {
-                let s = line.trim();
-                let e = if i == 0 && status_line(s, l).is_some() {
-                    status_line(s, l)
-                } else if s.starts_with("ENEMY") {
-                    Some(t(l, "le Pokémon adverse : espèce, types, niveau, PV", "the opposing Pokémon: species, types, level, HP", "あいての ポケモン：しゅるい・タイプ・レベル・HP"))
-                } else if s.starts_with(">>") {
-                    message(s, l)
-                } else if s.starts_with("ERROR") {
-                    Some(t(l, "erreur renvoyée par le jeu", "error from the game", "ゲームからの エラー"))
-                } else {
-                    None
-                };
-                if let Some(e) = e {
-                    out.push(e);
-                }
-            }
-            if out.is_empty() {
-                out.push(t(l, "réponse renvoyée à Claude", "answer sent back to Claude", "Claude への こたえ"));
-            }
-        }
+        "←" => answer(body, l, &mut out),
         "~" => out.push(t(
             l,
             "résumé de la réflexion de Claude (ce qu'il pense avant d'agir)",

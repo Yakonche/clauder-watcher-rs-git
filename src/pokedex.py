@@ -87,13 +87,14 @@ def _entries(game, size):
         for src in (mine, theirs):
             got = ((src or {}).get("entries") or {}).get(n) or ((src or {}).get("entries") or {}).get(str(n)) or {}
             code = (src or {}).get("lang")
-            if code and got:
-                if got.get("category"):
-                    row["category"].setdefault(code, got["category"])
-                if got.get("text"):
-                    row["text"].setdefault(code, got["text"])
-                if code == "E" and got.get("imperial") and "imperial" not in row:
-                    row["imperial"] = got["imperial"]   # (the English ROM's own feet and pounds)
+            if not (code and got):
+                continue
+            if got.get("category"):
+                row["category"].setdefault(code, got["category"])
+            if got.get("text"):
+                row["text"].setdefault(code, got["text"])
+            if code == "E" and got.get("imperial") and "imperial" not in row:
+                row["imperial"] = got["imperial"]   # (the English ROM's own feet and pounds)
         out[n] = row
     return out, mine.get("show") or {"seen": [], "caught": ["category", "height", "weight", "types", "text"]}
 

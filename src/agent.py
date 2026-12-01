@@ -108,18 +108,25 @@ def agent_dir(name):
         + orders_note(d) + guide_note(name), encoding="utf-8")
     if not (d / "memoire.md").exists():
         (d / "memoire.md").write_text(NEW_MEMORY, encoding="utf-8")
-    guide = games.DATA / "guides" / f"{name}.md"  # a player's guide (romhacks: data/guides/<game>.md)
-    if guide.exists():
-        (d / "guide.md").write_bytes(guide.read_bytes())
-        pics = games.DATA / "guides" / name  # its maps (data/guides/<game>/*.webp), named in the text
-        if pics.is_dir():
-            (d / "guide").mkdir(exist_ok=True)
-            for p in pics.glob("*.webp"):
-                to = d / "guide" / p.name
-                if not to.exists() or to.stat().st_size != p.stat().st_size:
-                    to.write_bytes(p.read_bytes())
+    copy_guide(d, name)
     (d / "g").write_bytes(G_SCRIPT.encode())
     return d
+
+
+def copy_guide(d, name):
+    """agent_dir: the game's player's guide, when there is one, and its maps, copied into the agent's folder d."""
+    guide = games.DATA / "guides" / f"{name}.md"  # a player's guide (romhacks: data/guides/<game>.md)
+    if not guide.exists():
+        return
+    (d / "guide.md").write_bytes(guide.read_bytes())
+    pics = games.DATA / "guides" / name  # its maps (data/guides/<game>/*.webp), named in the text
+    if not pics.is_dir():
+        return
+    (d / "guide").mkdir(exist_ok=True)
+    for p in pics.glob("*.webp"):
+        to = d / "guide" / p.name
+        if not to.exists() or to.stat().st_size != p.stat().st_size:
+            to.write_bytes(p.read_bytes())
 
 
 def nds_notes(g):

@@ -43,6 +43,7 @@ shown, read in memory (`catch` turns the pages to the ball's and touches its pla
 import math
 import struct
 import unicodedata
+from typing import NamedTuple
 
 import numpy as np
 
@@ -87,15 +88,24 @@ def asleep(status):
     return "SLP" in status or "FRZ" in status
 
 
+# Gen 3 / 4 shake check, pret pokeemerald Cmd_handleballthrow / pokeplatinum BattleScript_CalcCatchShakes:
+#   odds = 0xFFFF0 / sqrt(sqrt(0xFF0000 / a)), each of the four shakes passed when a random u16 is under odds
+SHAKE_NUM = 0xFFFF0      # 1048560
+SHAKE_DEN = 0xFF0000     # 16711680
+SURE_CATCH_34 = 254      # a above it: caught without shakes
+# Gen 5 critical capture: its factor by the number of species caught (above each threshold; Bulbapedia)
+CRIT_STEPS = ((600, 2.5), (450, 2), (300, 1.5), (150, 1), (30, 0.5))
+
+
 def chance34(rate, tenths, hp, top, status):
     """Gen 3 / 4: the chance of one throw (rate: the species', tenths: the ball's multiplier * 10)."""
     a = (rate * tenths // 10) * (3 * top - 2 * hp) // (3 * top)
     a = a * 2 if asleep(status) else a * 15 // 10 if status else a
-    if a > 254:
+    if a > SURE_CATCH_34:
         return 1.0
     if a <= 0:
         return 0.0
-    b = 1048560 // max(1, math.isqrt(math.isqrt(16711680 // a)))
+    b = SHAKE_NUM // max(1, math.isqrt(math.isqrt(SHAKE_DEN // a)))
     return min(1.0, b / 65536) ** 4
 
 
@@ -109,86 +119,190 @@ def chance5(rate, mult, hp, top, status, caught):
         return 0.0
     p = min(1.0, int(65536 / (255 / x) ** 0.25) / 65536)
     n = caught or 0
-    crit = min(255, x) * (2.5 if n > 600 else 2 if n > 450 else 1.5 if n > 300 else 1 if n > 150 else 0.5 if n > 30 else 0) / 6 / 256
+    step = next((k for above, k in CRIT_STEPS if n > above), 0)
+    crit = min(255, x) * step / 6 / 256
     return crit * p + (1 - crit) * p ** 3
 
 
+# --- each ball's multiplier ----------------------------------------------------------------------------------
+# The rules as constants (pret pokeemerald / pokeplatinum / pokeheartgold; Gen 5 from Bulbapedia, no decomp).
+PLAIN = {"ultra": 2, "great": 1.5, "safari": 1.5, "sport": 1.5}   # a fixed factor, nothing to check
+NET, NET_TYPES = 3, {"WATER", "BUG"}
+DIVE = 3.5
+NEST_TOP = {5: 41}              # Nest: (TOP - level) / 10, at least 1; TOP 40 in Gen 3 / 4
+REPEAT = 3
+TIMER_MAX = 4
+TIMER_STEP_GEN5 = 1229 / 4096   # +0.3 a turn (a 4.12 fixed-point step); Gen 3 / 4: (turns + 10) / 10
+DUSK = 3.5
+QUICK = {5: 5}                  # first turn only; 4 in Gen 4
+FAST, FAST_SPEED = 4, 100       # base Speed at least 100
+LURE = 3
+LOVE = 8
+MOON = 4
+# Heavy Ball (HG/SS): added to the species' rate by weight, in hectograms (204.8 / 307.2 / 409.6 kg)
+HEAVY_STEPS = ((2048, -20), (3072, 20), (4096, 30))
+HEAVY_MAX = 40
+
+
+class Bonus(NamedTuple):
+    mult: float          # the ball's multiplier now
+    why: str             # what it comes from, or what it needs (French; "" for a plain ball)
+    rate_add: int = 0    # added to the species' catch rate (the Heavy Ball)
+
+
+# What the rows say (French, the agents' language), kept apart from the rules that pick them.
+SAYS = {
+    "net": "type Eau / Insecte",
+    "net_no": "×3 sur les types Eau et Insecte",
+    "dive_under": "sous l'eau",
+    "dive_under_no": "×3,5 sous l'eau seulement (Plongée)",
+    "dive_water": "rencontre sur l'eau",
+    "dive_water_no": "×3,5 en Surf ou à la pêche",
+    "nest": "niveau {level}",
+    "nest_no": "plus forte sous le niveau 30",
+    "repeat": "espèce déjà capturée",
+    "repeat_no": "×3 sur une espèce déjà capturée",
+    "timer_unread": "monte à chaque tour jusqu'à ×4 : tours non lus, compte ×1",
+    "timer": "tour {turn} : +0,{step} par tour, max ×4",
+    "dusk_no": "×3,5 la nuit ou en grotte",
+    "quick_unread": "{mult} au premier tour : tours non lus, compte ×1",
+    "quick": "premier tour",
+    "quick_no": "{mult} au premier tour seulement",
+    "fast": "vitesse de base ≥ 100",
+    "fast_no": "×4 si la vitesse de base atteint 100",
+    "level_unread": "×2 à ×8 si ton Pokémon a un niveau plus haut",
+    "level": "ton niveau {mine} contre {level}",
+    "level_no": "×2 si ton niveau ({mine}) dépasse le sien, ×4 son double, ×8 son quadruple",
+    "lure": "à la pêche",
+    "lure_no": "×3 à la pêche",
+    "heavy_unread": "taux +20 à +40 sur les Pokémon de plus de 204,8 kg, −20 sur les autres : poids non lu",
+    "heavy": "taux de capture {sign}{add} : {kg} kg (bonne à partir de 204,8 kg)",
+    "love": "même espèce que ton Pokémon, sexe opposé",
+    "love_no": "×8 sur l'espèce de ton Pokémon, de l'autre sexe",
+    "moon": "famille de la Pierre Lune",
+    "moon_no": "×4 sur les familles de Nidoran, Mélofée, Rondoudou et Skitty",
+    "park": "Parc des Amis seulement",
+}
+
+
+def say(key, **values):
+    return SAYS[key].format(**values)
+
+
+def unread(value):
+    """The note's end when the condition was not read (None)."""
+    return UNREAD if value is None else ""
+
+
+def net_ball(f):
+    types = f["foe"]["types"]
+    if NET_TYPES & set(types):
+        return Bonus(NET, say("net"))
+    return Bonus(1, say("net_no") + ("" if types else UNREAD))
+
+
+def dive_ball(f):
+    if f["gen"] == 3:   # (Gen 3: an underwater map; Gen 4 / 5: the battle's ground is water)
+        return Bonus(DIVE, say("dive_under")) if f.get("underwater") else Bonus(1, say("dive_under_no"))
+    if f.get("water"):
+        return Bonus(DIVE, say("dive_water"))
+    return Bonus(1, say("dive_water_no") + unread(f.get("water")))
+
+
+def nest_ball(f):
+    level = f["foe"]["level"]
+    m = max(10, NEST_TOP.get(f["gen"], 40) - level) / 10
+    return Bonus(m, say("nest", level=level)) if m > 1 else Bonus(1, say("nest_no"))
+
+
+def repeat_ball(f):
+    if f.get("owned"):
+        return Bonus(REPEAT, say("repeat"))
+    return Bonus(1, say("repeat_no") + unread(f.get("owned")))
+
+
+def timer_ball(f):
+    turns = f.get("turns")
+    if turns is None:
+        return Bonus(1, say("timer_unread"))
+    if f["gen"] == 5:
+        m = min(float(TIMER_MAX), 1 + turns * TIMER_STEP_GEN5)
+    else:
+        m = min(TIMER_MAX * 10, 10 + turns) / 10
+    return Bonus(m, say("timer", turn=turns + 1, step=3 if f["gen"] == 5 else 1))
+
+
+def dusk_ball(f):
+    dark = f.get("dark")   # (why it is dark, in words; "" not dark, None not read)
+    if dark:
+        return Bonus(DUSK, dark)
+    return Bonus(1, say("dusk_no") + unread(dark))
+
+
+def quick_ball(f):
+    m, turns = QUICK.get(f["gen"], 4), f.get("turns")
+    if turns is None:
+        return Bonus(1, say("quick_unread", mult=times(m)))
+    return Bonus(m, say("quick")) if turns == 0 else Bonus(1, say("quick_no", mult=times(m)))
+
+
+def fast_ball(f):
+    if f.get("speed") is None:
+        return Bonus(1, say("fast_no") + UNREAD)
+    return Bonus(FAST, say("fast")) if f["speed"] >= FAST_SPEED else Bonus(1, say("fast_no"))
+
+
+def level_ball(f):
+    level, mine = f["foe"]["level"], (f.get("mine") or {}).get("level")
+    if not mine:
+        return Bonus(1, say("level_unread") + UNREAD)
+    m = 8 if mine // 4 > level else 4 if mine // 2 > level else 2 if mine > level else 1
+    if m > 1:
+        return Bonus(m, say("level", mine=mine, level=level))
+    return Bonus(1, say("level_no", mine=mine))
+
+
+def lure_ball(f):
+    if f.get("fishing"):
+        return Bonus(LURE, say("lure"))
+    return Bonus(1, say("lure_no") + unread(f.get("fishing")))
+
+
+def heavy_ball(f):
+    w = f.get("weight")
+    if w is None:
+        return Bonus(1, say("heavy_unread"))
+    add = next((a for below, a in HEAVY_STEPS if w < below), HEAVY_MAX)
+    kg = f"{w / 10:.1f}".replace(".", ",")
+    return Bonus(1, say("heavy", sign="+" if add > 0 else "−", add=abs(add), kg=kg), add)
+
+
+def love_ball(f):
+    foe, mine = f["foe"], f.get("mine") or {}
+    if mine.get("gender") is None or foe.get("gender") is None:
+        return Bonus(1, say("love_no") + UNREAD)
+    if mine.get("dex") == foe["dex"] and {mine["gender"], foe["gender"]} == {0, 1}:
+        return Bonus(LOVE, say("love"))
+    return Bonus(1, say("love_no"))
+
+
+def moon_ball(f):
+    return Bonus(MOON, say("moon")) if f["foe"]["dex"] in MOON_STONE else Bonus(1, say("moon_no"))
+
+
+BALL_RULES = {"net": net_ball, "dive": dive_ball, "nest": nest_ball, "repeat": repeat_ball, "timer": timer_ball,
+              "dusk": dusk_ball, "quick": quick_ball, "fast": fast_ball, "level": level_ball, "lure": lure_ball,
+              "heavy": heavy_ball, "love": love_ball, "moon": moon_ball,
+              "park": lambda f: Bonus(1, say("park"))}
+
+
 def bonus(key, f):
-    """(the ball's multiplier now, what it comes from or what it needs (French, "" for a plain ball), what is
-    added to the species' catch rate (the Heavy Ball))."""
-    gen, foe = f["gen"], f["foe"]
-    turns, level = f.get("turns"), foe["level"]
-    if key in ("ultra", "great", "safari", "sport"):
-        return {"ultra": 2, "great": 1.5}.get(key, 1.5), "", 0
-    if key == "net":
-        if {"WATER", "BUG"} & set(foe["types"]):
-            return 3, "type Eau / Insecte", 0
-        return 1, "×3 sur les types Eau et Insecte" + ("" if foe["types"] else UNREAD), 0
-    if key == "dive":
-        if gen == 3:
-            return (3.5, "sous l'eau", 0) if f.get("underwater") else (1, "×3,5 sous l'eau seulement (Plongée)", 0)
-        if f.get("water"):
-            return 3.5, "rencontre sur l'eau", 0
-        return 1, "×3,5 en Surf ou à la pêche" + (UNREAD if f.get("water") is None else ""), 0
-    if key == "nest":
-        m = max(10, (41 if gen == 5 else 40) - level) / 10
-        return (m, f"niveau {level}", 0) if m > 1 else (1, "plus forte sous le niveau 30", 0)
-    if key == "repeat":
-        if f.get("owned"):
-            return 3, "espèce déjà capturée", 0
-        return 1, "×3 sur une espèce déjà capturée" + (UNREAD if f.get("owned") is None else ""), 0
-    if key == "timer":
-        if turns is None:
-            return 1, "monte à chaque tour jusqu'à ×4 : tours non lus, compte ×1", 0
-        m = min(4.0, 1 + turns * 1229 / 4096) if gen == 5 else min(40, 10 + turns) / 10
-        return m, f"tour {turns + 1} : +0,{3 if gen == 5 else 1} par tour, max ×4", 0
-    if key == "dusk":
-        dark = f.get("dark")
-        if dark:
-            return 3.5, dark, 0
-        return 1, "×3,5 la nuit ou en grotte" + (UNREAD if dark is None else ""), 0
-    if key == "quick":
-        m = 5 if gen == 5 else 4
-        if turns is None:
-            return 1, f"{times(m)} au premier tour : tours non lus, compte ×1", 0
-        return (m, "premier tour", 0) if turns == 0 else (1, f"{times(m)} au premier tour seulement", 0)
-    if key == "fast":
-        if f.get("speed") is None:
-            return 1, "×4 si la vitesse de base atteint 100" + UNREAD, 0
-        return (4, "vitesse de base ≥ 100", 0) if f["speed"] >= 100 else (1, "×4 si la vitesse de base atteint 100", 0)
-    if key == "level":
-        mine = (f.get("mine") or {}).get("level")
-        if not mine:
-            return 1, "×2 à ×8 si ton Pokémon a un niveau plus haut" + UNREAD, 0
-        m = 8 if mine // 4 > level else 4 if mine // 2 > level else 2 if mine > level else 1
-        if m > 1:
-            return m, f"ton niveau {mine} contre {level}", 0
-        return 1, f"×2 si ton niveau ({mine}) dépasse le sien, ×4 son double, ×8 son quadruple", 0
-    if key == "lure":
-        if f.get("fishing"):
-            return 3, "à la pêche", 0
-        return 1, "×3 à la pêche" + (UNREAD if f.get("fishing") is None else ""), 0
-    if key == "heavy":
-        w = f.get("weight")
-        if w is None:
-            return 1, "taux +20 à +40 sur les Pokémon de plus de 204,8 kg, −20 sur les autres : poids non lu", 0
-        add = -20 if w < 2048 else 20 if w < 3072 else 30 if w < 4096 else 40
-        kg = f"{w / 10:.1f}".replace(".", ",")
-        return 1, f"taux de capture {'+' if add > 0 else '−'}{abs(add)} : {kg} kg (bonne à partir de 204,8 kg)", add
-    if key == "love":
-        mine = f.get("mine") or {}
-        if mine.get("gender") is None or foe.get("gender") is None:
-            return 1, "×8 sur l'espèce de ton Pokémon, de l'autre sexe" + UNREAD, 0
-        if mine.get("dex") == foe["dex"] and {mine["gender"], foe["gender"]} == {0, 1}:
-            return 8, "même espèce que ton Pokémon, sexe opposé", 0
-        return 1, "×8 sur l'espèce de ton Pokémon, de l'autre sexe", 0
-    if key == "moon":
-        if foe["dex"] in MOON_STONE:
-            return 4, "famille de la Pierre Lune", 0
-        return 1, "×4 sur les familles de Nidoran, Mélofée, Rondoudou et Skitty", 0
-    if key == "park":
-        return 1, "Parc des Amis seulement", 0
-    return 1, "", 0   # Poké, Luxury, Premier, Heal, Cherish, Friend, Dream
+    """The ball `key`'s Bonus against the wild Pokémon of the facts `f` (see `facts`). Poké, Luxury, Premier, Heal,
+    Cherish, Friend and Dream Balls: ×1, nothing to say."""
+    if key in PLAIN:
+        return Bonus(PLAIN[key], "")
+    rule = BALL_RULES.get(key)
+    return rule(f) if rule else Bonus(1, "")
 
 
 def rows(f):
@@ -206,8 +320,8 @@ def rows(f):
             row.update(mult=1 if sure else 1.5, note="",
                        chance=1.0 if sure else chance(f, 1.5) if f.get("rate") else None)
         else:
-            m, note, add = bonus(key, f)
-            row.update(mult=m, note=note, chance=chance(f, m, add, key=key))
+            b = bonus(key, f)
+            row.update(mult=b.mult, note=b.why, chance=chance(f, b.mult, b.rate_add, key=key))
         out.append(row)
     return out
 
@@ -280,8 +394,8 @@ def lines(f, rws, picked):
         out.append(f"  {r['name']} x{r['qty']} : {times(r['mult'])}{' (' + r['note'] + ')' if r['note'] else ''}, "
                    f"{percent(r['chance'])}{' ←' if picked and r['id'] == picked['id'] else ''}")
     if picked and picked["chance"] < 0.995:
-        m, _, add = bonus(picked["key"], f)
-        k = picked["key"]
+        b = bonus(picked["key"], f)
+        m, add, k = b.mult, b.rate_add, picked["key"]
         gains = []
         if foe["hp"] > 1:
             gains.append(f"à 1 PV : {percent(chance(f, m, add, hp=1, key=k))}")
@@ -528,20 +642,23 @@ _personal = {}
 def personal(name):
     """[(catch rate, base speed, type 1, type 2)] by species number, from the game's ROM; [] when not found."""
     if name not in _personal:
-        import rom4
-        out = []
-        try:
-            rom = rom4.Rom(games.rom_path(name))
-            for path in PERSONAL:
-                data = rom.file(path)
-                files = rom4.narc(data) if data else []
-                if len(files) > 1 and bytes(files[1][:6]) == SIGN3[:6]:
-                    out = [(f[8], f[3], f[6], f[7]) if len(f) >= 9 else (0, 0, 0, 0) for f in files]
-                    break
-        except (OSError, ValueError, struct.error, IndexError):
-            out = []
-        _personal[name] = out
+        _personal[name] = _read_personal(name)
     return _personal[name]
+
+
+def _read_personal(name):
+    """personal's table, read from the game's ROM (the first PERSONAL archive that holds it); [] when not found."""
+    import rom4
+    try:
+        rom = rom4.Rom(games.rom_path(name))
+        for path in PERSONAL:
+            data = rom.file(path)
+            files = rom4.narc(data) if data else []
+            if len(files) > 1 and bytes(files[1][:6]) == SIGN3[:6]:
+                return [(f[8], f[3], f[6], f[7]) if len(f) >= 9 else (0, 0, 0, 0) for f in files]
+    except (OSError, ValueError, struct.error, IndexError):
+        return []
+    return []
 
 
 _prices5 = {}
@@ -715,19 +832,28 @@ def bag_screen(r):
             small = RAM0 + 4 * i
             if bag and int(w[i + 2]) != bag:
                 continue
-            for j in np.flatnonzero(w == small).tolist():
-                at = 4 * j + to_list
-                v = np.frombuffer(r.ram()[at:at + 4 * 36].tobytes(), "<u2").reshape(-1, 2)
-                shown = []
-                for item, qty in v.tolist():
-                    if not item:
-                        break
-                    shown.append(item)
-                page = int(r.ram()[4 * i + page_at])
-                if shown and set(shown) == have and page < (len(shown) + 5) // 6:
-                    return shown, page
+            found = _bag_list(r, w, i, small, to_list, page_at, have)
+            if found:
+                return found
     except Exception:  # noqa: BLE001  (memory being rewritten)
         pass
+    return None
+
+
+def _bag_list(r, w, i, small, to_list, page_at, have):
+    """bag_screen, the bag's page structure at word i (address `small`): the first list pointing to it (+to_list)
+    that shows the balls owned, with the page shown: (item numbers, page); None when none does."""
+    for j in np.flatnonzero(w == small).tolist():
+        at = 4 * j + to_list
+        v = np.frombuffer(r.ram()[at:at + 4 * 36].tobytes(), "<u2").reshape(-1, 2)
+        shown = []
+        for item, qty in v.tolist():
+            if not item:
+                break
+            shown.append(item)
+        page = int(r.ram()[4 * i + page_at])
+        if shown and set(shown) == have and page < (len(shown) + 5) // 6:
+            return shown, page
     return None
 
 

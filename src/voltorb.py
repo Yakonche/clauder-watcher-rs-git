@@ -294,11 +294,9 @@ class Flip:
                                                                        if lost else "gagnée, ses jetons comptés") + ")")
                 lvl0 = self.level()
             for k in range(n):
-                if self.state() == "menu":
-                    self.asked = False
-                    if not self.start_round():
-                        return "voltorbe: " + " ; ".join(did + [f"{self.words[1]} touché, mais la partie ne "
-                                                                "commence pas (regarde l'image)"])
+                if not self.round_from_menu():
+                    return "voltorbe: " + " ; ".join(did + [f"{self.words[1]} touché, mais la partie ne "
+                                                            "commence pas (regarde l'image)"])
                 lvl, got = self.level(), self.board(force=True)
                 pay = self.payout(got[0]) if got else 0
                 why = self.play_round()
@@ -318,6 +316,14 @@ class Flip:
                 + " ; ".join(did) + f" ; jetons gagnés : {total - before} ; total : {total} jetons ; niveau "
                 f"{lvl0} → {self.level()} ; à l'écran : « {q.format(self.level())} » {play} / {info} / {quit_} : "
                 f"encore : ./g voltorbe [n] ; arrêter : ./g touch {QUIT[0]} {QUIT[1]} ({quit_}, retour au Casino)")
+
+    def round_from_menu(self):
+        """run's start of a round when the menu is up (its question asked anew): start_round's answer; True when
+        not on the menu (a round under way)."""
+        if self.state() != "menu":
+            return True
+        self.asked = False
+        return self.start_round()
 
 
 def command(g, cmd):

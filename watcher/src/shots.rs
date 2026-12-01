@@ -56,15 +56,20 @@ pub fn save(rgba: Arc<Vec<u8>>, w: usize, h: usize, game: &str, worker: Arc<Work
             p.push(".png");
             path = p.into();
         }
-        let msg = match image::save_buffer_with_format(&path, &rgba, w as u32, h as u32, image::ExtendedColorType::Rgba8, image::ImageFormat::Png) {
-            Ok(()) => {
-                if let Some(parent) = path.parent() {
-                    worker.st.lock().unwrap().set("shot_dir", json!(parent.to_string_lossy()));
-                }
-                crate::trf!("capture enregistrée : {}", "screenshot saved: {}", path.display())
-            }
-            Err(e) => crate::trf!("capture non enregistrée : {e}", "screenshot not saved: {e}"),
-        };
+        let msg = write_png(&path, &rgba, w, h, &worker);
         *toast.lock().unwrap() = Some((msg, Instant::now()));
     });
+}
+
+/// Writes the picture (RGBA, w × h) as PNG at `path` (its folder remembered for the next time); the toast's message.
+fn write_png(path: &std::path::Path, rgba: &[u8], w: usize, h: usize, worker: &Worker) -> String {
+    match image::save_buffer_with_format(path, rgba, w as u32, h as u32, image::ExtendedColorType::Rgba8, image::ImageFormat::Png) {
+        Ok(()) => {
+            if let Some(parent) = path.parent() {
+                worker.st.lock().unwrap().set("shot_dir", json!(parent.to_string_lossy()));
+            }
+            crate::trf!("capture enregistrée : {}", "screenshot saved: {}", path.display())
+        }
+        Err(e) => crate::trf!("capture non enregistrée : {e}", "screenshot not saved: {e}"),
+    }
 }

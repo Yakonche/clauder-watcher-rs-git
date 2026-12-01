@@ -229,37 +229,8 @@ def gen2(r, k, _seen=()):
         return max(hp // 2, 1), hp, mid
     if effect == fam["ohko"]:
         return hp, hp, mid
-    mults = [1]   # (the damage multipliers of the hits summed: Triple Kick's kicks x1, x2, x3)
-    if effect == fam["hidden_power"]:
-        # (pokecrystal HiddenPowerDamage: the power and the type from the DVs: atk << 4 | def, spd << 4 | spc)
-        dv = rd(me + 6) << 8 | rd(me + 7)
-        a, d, sp, sc = dv >> 12, dv >> 8 & 15, dv >> 4 & 15, dv & 15
-        top = (a >> 3) << 3 | (d >> 3) << 2 | (sp >> 3) << 1 | sc >> 3
-        power = (top * 5 + (sc & 3)) // 2 + 31
-        mtype = ((a & 3) << 2 | (d & 3)) + 1
-        mtype += 1 if mtype >= 6 else 0   # (skip BIRD)
-        mtype += SPECIAL - 0x0A if mtype >= 0x0A else 0   # (skip the unused types between STEEL and FIRE)
-    elif effect in (fam["return"], fam["frustration"]):
-        happy = rd(me + 12)
-        power = max((happy if effect == fam["return"] else 255 - happy) * 10 // 25, 1)
-    elif effect == fam["reversal"]:
-        power = 200   # (the player's HP may drop before it: its top)
-    elif effect == fam["magnitude"]:
-        power = 150
-    elif effect == fam["present"]:
-        power = 120
-    elif effect in (fam["rollout"], fam["fury_cutter"]):
-        # (the damage doubles per hit in a row, 4 times at most; Rollout once more after Defense Curl, and its
-        # five rolls follow each other with no menu: one `fight` brings all those left)
-        n = min(rd(s("wPlayerRolloutCount" if effect == fam["rollout"] else "wPlayerFuryCutterCount")), 4)
-        if effect == fam["fury_cutter"]:
-            mults = [2 ** n]
-        else:
-            mults = [2 ** i * (2 if DEFENSE_CURL in mine else 1) for i in range(n, 5)]
-    elif effect == fam["rage"]:
-        mults = [rd(s("wPlayerRageCounter")) + 2]   # (x(count + 1), the foe's hit this turn may add one)
-    elif effect == fam["triple_kick"]:
-        mults = [1, 2, 3]
+    # (mults: the damage multipliers of the hits summed: Triple Kick's kicks x1, x2, x3)
+    power, mtype, mults = _variable2(r, me, effect, fam, power, mtype, mine)
     if effect == fam["beat_up"]:
         return _beat_up(r, foe), hp, mid
     if not power:
@@ -320,6 +291,43 @@ def gen2(r, k, _seen=()):
     # the end of the turn: Wrap and the like 1/16 of its max HP, a burn or poison the move gave 1/8
     tail = max(r.u16(foe + 18) // (16 if effect == fam["trap"] else 8), 1)
     return dmg * hits + (tail if effect == fam["trap"] or effect in fam["residual"] else 0), hp, mid
+
+
+def _variable2(r, me, effect, fam, power, mtype, mine):
+    """gen2, the moves whose power, type or hits vary (Hidden Power, Return / Frustration, the top of Reversal,
+    Magnitude, Present, Rollout / Fury Cutter, Rage, Triple Kick): (power, type, the multipliers of the hits)."""
+    rd, s = r.rd, r.s
+    if effect == fam["hidden_power"]:
+        # (pokecrystal HiddenPowerDamage: the power and the type from the DVs: atk << 4 | def, spd << 4 | spc)
+        dv = rd(me + 6) << 8 | rd(me + 7)
+        a, d, sp, sc = dv >> 12, dv >> 8 & 15, dv >> 4 & 15, dv & 15
+        top = (a >> 3) << 3 | (d >> 3) << 2 | (sp >> 3) << 1 | sc >> 3
+        power = (top * 5 + (sc & 3)) // 2 + 31
+        mtype = ((a & 3) << 2 | (d & 3)) + 1
+        mtype += 1 if mtype >= 6 else 0   # (skip BIRD)
+        mtype += SPECIAL - 0x0A if mtype >= 0x0A else 0   # (skip the unused types between STEEL and FIRE)
+        return power, mtype, [1]
+    if effect in (fam["return"], fam["frustration"]):
+        happy = rd(me + 12)
+        return max((happy if effect == fam["return"] else 255 - happy) * 10 // 25, 1), mtype, [1]
+    if effect == fam["reversal"]:
+        return 200, mtype, [1]   # (the player's HP may drop before it: its top)
+    if effect == fam["magnitude"]:
+        return 150, mtype, [1]
+    if effect == fam["present"]:
+        return 120, mtype, [1]
+    if effect in (fam["rollout"], fam["fury_cutter"]):
+        # (the damage doubles per hit in a row, 4 times at most; Rollout once more after Defense Curl, and its
+        # five rolls follow each other with no menu: one `fight` brings all those left)
+        n = min(rd(s("wPlayerRolloutCount" if effect == fam["rollout"] else "wPlayerFuryCutterCount")), 4)
+        if effect == fam["fury_cutter"]:
+            return power, mtype, [2 ** n]
+        return power, mtype, [2 ** i * (2 if DEFENSE_CURL in mine else 1) for i in range(n, 5)]
+    if effect == fam["rage"]:
+        return power, mtype, [rd(s("wPlayerRageCounter")) + 2]   # (x(count + 1), the foe's hit this turn may add one)
+    if effect == fam["triple_kick"]:
+        return power, mtype, [1, 2, 3]
+    return power, mtype, [1]
 
 
 def _beat_up(r, foe):

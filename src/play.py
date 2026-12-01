@@ -19,6 +19,7 @@
   play.py touch x y [n] | drag x1 y1 x2 y2 [n] | stroke "x,y x,y ..." [n]    # DS stylus (bottom screen pixels)
   add --json for raw output
 """
+import argparse
 import json
 import socket
 import subprocess
@@ -131,81 +132,127 @@ def fmt(st, op="state"):
     return "\n".join(out)
 
 
+# --- the command line -> the server's command ---------------------------------------------------------------
+# argparse sub-commands, one per op that takes arguments; an op not listed (state, map, quit, abort...) goes as it
+# is. Two older spellings the agents' notes still use are accepted before parsing: a bare `force` (= --force) and
+# flags written inside a quoted name (`type "Zek --fin"`).
+FREE_TEXT = {   # op -> (field, sent even when empty): every word after the op, as one text
+    "press": ("seq", True), "blend": ("berry", True), "concours": ("arg", True), "box": ("arg", True),
+    "dex": ("arg", True), "catch": ("ball", False), "fly": ("place", False), "event": ("name", False),
+    "poffin": ("berry", False)}
+
+
+class Usage(Exception):
+    """A command line argparse refused (its message is what `./g` prints)."""
+
+
+class Parser(argparse.ArgumentParser):
+    def error(self, message):   # (no exit from inside parse(): the caller says it)
+        raise Usage(f"{self.prog}: {message}")
+
+
+def build_parser():
+    p = Parser(prog="./g", description="Sends one command to the game engine and prints the state.")
+    ops = p.add_subparsers(dest="op", parser_class=Parser)
+    for op, (field, _) in FREE_TEXT.items():
+        ops.add_parser(op).add_argument(field, nargs=argparse.REMAINDER)
+    for op in ("walk", "goto"):
+        s = ops.add_parser(op)
+        s.add_argument("dx", type=int)
+        s.add_argument("dy", type=int)
+    for op in ("save", "load"):
+        s = ops.add_parser(op)
+        s.add_argument("name")
+    for op in ("speed", "tick", "text"):
+        s = ops.add_parser(op)
+        s.add_argument("n", type=int, nargs="?")
+    s = ops.add_parser("run", help="wild battle: flee (--force: also from a species never caught)")
+    s.add_argument("--force", action="store_true")
+    s = ops.add_parser("fight", help="move n [target t in a double battle]")
+    s.add_argument("--force", action="store_true")
+    s.add_argument("n", type=int, nargs="?")
+    s.add_argument("target", type=int, nargs="?")
+    s = ops.add_parser("use", help="Mystery Dungeon: bag item n [for team member who]")
+    s.add_argument("n", type=int, nargs="?")
+    s.add_argument("who", type=int, nargs="?")
+    s = ops.add_parser("type", help="Mystery Dungeon Sky: the name keyboard")
+    s.add_argument("--add", action="store_true")
+    s.add_argument("--fin", action="store_true")
+    s.add_argument("text")
+    s = ops.add_parser("voltorbe", help="HG/SS: n rounds of Voltorb Flip")
+    s.add_argument("n", nargs="?")
+    s = ops.add_parser("touch", help="DS stylus: x y [frames held]")
+    for k in ("x", "y"):
+        s.add_argument(k, type=int)
+    s.add_argument("n", type=int, nargs="?")
+    s = ops.add_parser("drag", help="DS stylus: x1 y1 x2 y2 [frames]")
+    for k in ("x", "y", "x2", "y2"):
+        s.add_argument(k, type=int)
+    s.add_argument("n", type=int, nargs="?")
+    s = ops.add_parser("stroke", help='DS stylus: "x,y x,y ..." [frames per segment]')
+    s.add_argument("points", nargs="*")
+    p.ops = set(ops.choices)   # (the ops that take arguments)
+    return p
+
+
+PARSER = build_parser()
+
+
+def legacy(op, args):
+    """The older spellings, rewritten for argparse."""
+    if op in ("run", "fight"):
+        return ["--force" if a == "force" else a for a in args]
+    if op == "type":
+        if not args:   # (not the text "": ./g type "" erases the name on purpose; stdout: UTF-8, stderr is not)
+            print('ERROR type: le nom manque : ./g type "Nom" [--add] [--fin] (./g type "" efface le nom écrit)')
+            sys.exit(1)
+        # the flags are words, inside a quoted name too; the other spaces stay as written
+        words = " ".join(args).split(" ")
+        flags = [w for w in words if w in ("--add", "--fin")]
+        return flags + ["--", " ".join(w for w in words if w not in ("--add", "--fin"))]
+    return args
+
+
+def parse(op, args):
+    """The server's command for `./g op args...` (raises Usage when argparse refuses the line)."""
+    if op not in PARSER.ops:
+        return {"op": op}
+    args = list(args)
+    if op in FREE_TEXT:   # (text as written, a word starting with "-" too: argparse would take it for an option)
+        field, always = FREE_TEXT[op]
+        return {"op": op, **({field: " ".join(args)} if args or always else {})}
+    if op in ("save", "load"):   # (the name as written, "-x" or "--" too)
+        if not args:
+            raise Usage(f"./g {op}: the following arguments are required: name")
+        return {"op": op, "name": args[0]}
+    ns, extra = PARSER.parse_known_args([op] + legacy(op, args))
+    # extra plain words are ignored as before; an unknown option is said, not dropped
+    unknown = [w for w in extra if w.startswith("-") and not w.lstrip("-").replace(".", "", 1).isdigit()]
+    if unknown:
+        raise Usage(f"./g {op}: unrecognized arguments: {' '.join(unknown)}")
+    ns = vars(ns)
+    if op == "stroke":   # (a last word that is a number: the frames per segment)
+        pts = ns.pop("points")
+        n = pts[-1] if len(pts) > 1 and pts[-1].isdigit() else None
+        ns.update(points=" ".join(pts[:-1] if n else pts), **({"n": int(n)} if n else {}))
+    if op in ("run", "fight") and not ns.get("force"):
+        ns.pop("force", None)
+    return {k: v for k, v in ns.items() if v is not None}
+
+
 def main(argv):
     sys.stdout.reconfigure(encoding="utf-8")  # box-drawing chars, even when piped
     raw = "--json" in argv
     argv = [a for a in argv if a != "--json"]
-    if not argv:
+    if not argv or argv[0] in ("-h", "--help"):
         sys.exit(__doc__)
-    op, args = argv[0], argv[1:]
-    cmd = {"op": op}
-    if op == "press":
-        cmd["seq"] = " ".join(args)
-    elif op in ("walk", "goto"):
-        cmd["dx"], cmd["dy"] = int(args[0]), int(args[1])
-    elif op in ("save", "load"):
-        cmd["name"] = args[0]
-    elif op == "run":
-        if any(a in ("force", "--force") for a in args):   # (a wild one never caught: refused without it, see server)
-            cmd["force"] = True
-    elif op in ("speed", "tick", "text", "fight"):
-        if op == "fight" and any(a in ("force", "--force") for a in args):   # (a wild one never caught: see server)
-            cmd["force"] = True
-            args = [a for a in args if a not in ("force", "--force")]
-        if args:
-            cmd["n"] = int(args[0])
-        if op == "fight" and len(args) > 1:   # fight k t (Gen 4 double battles: the move's target)
-            cmd["target"] = int(args[1])
-    elif op == "catch":  # catch [ball]: a ball's name, English or French, a part of it is enough
-        if args:
-            cmd["ball"] = " ".join(args)
-    elif op == "type":   # type "Name" [--add] [--fin]  (Mystery Dungeon Sky: the name keyboard)
-        if not args:   # (not the text "": ./g type "" erases the name on purpose; stdout: UTF-8, stderr is not)
-            print('ERROR type: le nom manque : ./g type "Nom" [--add] [--fin] (./g type "" efface le nom écrit)')
-            sys.exit(1)
-        # the flags are words, inside a quoted name too (./g type "Zek --fin"); the other spaces stay as written
-        words = " ".join(args).split(" ")
-        cmd["add"], cmd["fin"] = "--add" in words, "--fin" in words
-        cmd["text"] = " ".join(w for w in words if w not in ("--add", "--fin"))
-    elif op == "use":    # use k [team member]  (Mystery Dungeon)
-        if args:
-            cmd["n"] = int(args[0])
-        if len(args) > 1:
-            cmd["who"] = int(args[1])
-    elif op == "fly":    # fly <place>  (Gen 3: a part of the name, accents and case ignored)
-        if args:
-            cmd["place"] = " ".join(args)
-    elif op == "blend":  # blend [berry]: the Berry Blender (a berry's name, any language, a part is enough)
-        cmd["berry"] = " ".join(args)
-    elif op == "voltorbe":   # voltorbe [n]: n rounds of Voltorb Flip (1 by default)
-        if args:
-            cmd["n"] = args[0]
-    elif op == "concours":  # concours [etat]: a Pokémon Contest (R/S/E), played to its end or read
-        cmd["arg"] = " ".join(args)
+    try:
+        cmd = parse(argv[0], argv[1:])
+    except Usage as e:
+        print(f"ERROR {e}")
+        sys.exit(2)
+    if cmd["op"] == "concours":
         send.__defaults__ = (900,)   # (a whole contest takes minutes: wait longer than the usual 5 for the answer)
-    elif op == "box":    # box [n|all|goto <place>|goto equipe <k>]: the PC's boxes
-        cmd["arg"] = " ".join(args)
-    elif op == "dex":    # dex [national|regional] [pris]: the Pokédex as text
-        cmd["arg"] = " ".join(args)
-    elif op == "event":  # event [name]: an event legendary of this game (its key, its Pokémon, its item)
-        if args:
-            cmd["name"] = " ".join(args)
-    elif op == "poffin":  # poffin [berry]: a berry's name, French or English, a part of it is enough
-        if args:
-            cmd["berry"] = " ".join(args)
-    elif op == "touch":  # touch x y [frames held]
-        cmd["x"], cmd["y"] = int(args[0]), int(args[1])
-        if len(args) > 2:
-            cmd["n"] = int(args[2])
-    elif op == "drag":  # drag x1 y1 x2 y2 [frames]
-        cmd["x"], cmd["y"], cmd["x2"], cmd["y2"] = (int(a) for a in args[:4])
-        if len(args) > 4:
-            cmd["n"] = int(args[4])
-    elif op == "stroke":  # stroke "x,y x,y x,y" [frames per segment]
-        n = args[-1] if len(args) > 1 and args[-1].isdigit() else None
-        cmd["points"] = " ".join(args[:-1] if n else args)
-        if n:
-            cmd["n"] = int(n)
     ensure_server()
     st = hide_foes(send(cmd))  # speed/sound answer with a full peek: same rule as the server's replies
     if not raw and ": pas fait :" in str(st.get("msg") or ""):

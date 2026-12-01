@@ -3,19 +3,18 @@ played from the picture); the team is, found by its shape as in Gen 4:
 
     u32 6 (its room), u32 count (1..6), then count Pokémon of 220 bytes each.
 
-The save data sits around it as in the save file (PKHeX's SAV5 layout): the bag 0xA00 before the team's block,
-the trainer's name 0x604 after its start, the money 0x8400 after (0x8300 in Black 2 / White 2), the badges 4 bytes
-further. Checked on the French Black: name, money, team; the bag by writing items there and opening the game's bag.
+The save data sits around it as in the save file (ds_layouts.SAVE5: PKHeX's SAV5 layout): the bag before the
+team's block, the trainer's name after it, the money and the badges further (Black 2 / White 2: 0x100 sooner).
+Checked on the French Black: name, money, team; the bag by writing items there and opening the game's bag.
 
-A battle: the game keeps copies of both teams, and one small structure per fighting Pokémon that points to its
-copy: species (+0xC), max HP (+0xE), HP now (+0x10), level (+0x18). Those structures only exist during a battle.
+A battle: the game keeps copies of both teams, and one structure per Pokémon (ds_layouts.BATTLE_POKEMON5) that
+points to its copy: species, max HP, HP now, level... Those structures only exist during a battle.
 
-The map: its number (the zone) is in the save data, 0x704 after the team's block. The characters standing on it
-are in one table, 0x100 bytes each; counted from a character's tile x: in use (bit 0 of the u32 at -0x3C), its
-number (u16 -0x34; 255 = the player) and zone (u16 -0x32), a second word of flags (-0x38: for the player, bits
-0 and 2 = the map is away (battle), bit 3 = a script runs), the way it faces (u16 -0x24: 0 up, 1 down, 2 left,
-3 right), tile x (u16 +0), tile z (u16 +4), then the same as 16.16 numbers centred on the tile (+8, +0x10). The
-player's entry is found by that shape, the others by stepping 0x100 from it. The terrain and the warps (doors,
+The map: its number (the zone) is in the save data. The characters standing on it are in one table, 0x100 bytes
+each (ds_layouts.MAP_OBJECT5): in use, its number (255 = the player) and zone, a second word of flags (for the
+player, bits 0 and 2 = the map is away (battle), bit 3 = a script runs), the way it faces (0 up, 1 down, 2 left,
+3 right), its tile x, z, then the same as 16.16 numbers centred on the tile. The player's entry is found by that
+shape, the others by stepping 0x100 from it. The terrain and the warps (doors,
 stairs) are not read in memory but in the ROM (rom5.World), for the zone the save data names.
 
 The texts: every string the game builds carries the same mark as in Gen 4, with plain UTF-16 after it.
@@ -35,40 +34,36 @@ import ram
 import ram4
 import rom4
 import rom5
-from ram4 import ORDERS, RAM0, RAM_LEN, BlindReader, crypt
+from ram4 import RAM0, RAM_LEN, MainSeriesDS
+from ds_common import COUNT_AT, gender_of, PARTY_AT, party_values, stats_of, text5, unshuffle
+from ds_boxes import GROWTH_AT
+from ds_layouts import (BATTLE_MOVE5, BATTLE_PARTY5, BATTLE_POKEMON5, BATTLE_SETUP5, BOX5, BOX_ARGS5,
+                        BOX_ARGS5_POINTED, BOX_NAME, CURSOR5, CURSOR_PLACE, DEX_MAGIC, MAP_OBJECT5, PARTY, PERSONAL,
+                        PLIST5, PLIST_ASKED5, PLIST_CARD5, POCKETS5, POKEMON_SIZE, SAVE5)
 from rom4 import INSERT as rom4_insert
 
-MON = 220
+MON = POKEMON_SIZE[5]   # 220 bytes
+READ_MAP_OBJECT5 = MAP_OBJECT5.read   # (slot: a hundred places a look)
 
 
 def decode(raw):
     """The fields of one 220-byte Pokémon, None when it is not one (checksum, species)."""
-    pid = int.from_bytes(raw[0:4], "little")
-    check = int.from_bytes(raw[6:8], "little")
-    words = crypt(np.frombuffer(raw[8:136], "<u2").tolist(), check)
-    if sum(words) & 0xFFFF != check:
+    got = unshuffle(raw)
+    if got is None:
         return None
-    order = ORDERS[((pid >> 13) & 31) % 24]
-    block = {k: words[16 * i:16 * i + 16] for i, k in enumerate(order)}
+    pid, block = got
     a, b, c = block["A"], block["B"], block["C"]
-    species = a[0]
-    if not 1 <= species <= 649:
+    if not 1 <= a["species"] <= 649:
         return None
-    stats = crypt(np.frombuffer(raw[136:220], "<u2").tolist(), pid)
-    nick = ""
-    for w in c[0:11]:
-        if w == 0xFFFF:
-            break
-        nick += chr(w) if 0x20 <= w < 0xE000 else "?"
-    pp = [b[4] & 0xFF, b[4] >> 8, b[5] & 0xFF, b[5] >> 8]
-    return {"pid": pid, "species": species, "item": a[1], "exp": a[4] | a[5] << 16, "moves": b[0:4], "pp": pp,
-            "ot": a[2] | a[3] << 16,
-            "nick": nick, "status": stats[0] | stats[1] << 16, "level": stats[2] & 0xFF,
-            "hp": stats[3], "max_hp": stats[4], "gender": None if b[12] & 4 else b[12] >> 1 & 1,
-            "stats": {"ATK": stats[5], "DEF": stats[6], "SPD": stats[7], "SPC": stats[8], "SPD_DEF": stats[9]}}
+    v = party_values(raw, pid, 5)
+    return {"pid": pid, "species": a["species"], "item": a["held_item"], "exp": a["exp"], "moves": b["moves"],
+            "pp": b["pp"], "ot": a["ot_id"], "nick": text5(c["nickname"]), "status": v["status"], "level": v["level"],
+            "hp": v["hp"], "max_hp": v["max_hp"], "gender": gender_of(b), "stats": stats_of(v)}
 
 
-class Gen5Reader(BlindReader):
+class Gen5Reader(MainSeriesDS):
+    gen = 5
+
     def __init__(self, name, emu):
         super().__init__(name, emu)
         try:
@@ -86,9 +81,12 @@ class Gen5Reader(BlindReader):
             self.move_types = []
         self.party_at = None      # offset in main RAM of the team's first Pokémon
         self.looked = 0.0
-        self.misc = 0x8300 if games.GAMES[name]["header"][:3] in ("IRE", "IRD") else 0x8400
-        # the Pokédex's data: the mark 0xBEEFCAFE, 4 bytes, then one bit per species caught (0x54 bytes)
-        self.dex = 0x8600 if games.GAMES[name]["header"][:3] in ("IRE", "IRD") else 0x8800
+        # the save (ds_layouts.SAVE5), its fields counted from the team's block: the misc block (money, badges: 0x8400,
+        # Black 2 / White 2 0x8300), the Pokédex's data (its mark 0xBEEFCAFE, 4 bytes, then one bit per species
+        # caught, 0x54 bytes)
+        self.save5 = SAVE5[self.family]
+        self.misc = self.at_party("money")
+        self.dex = self.at_party("dex_magic")
         self.world = rom5.World(games.rom_path(name))
         self.obj_at = None        # offset in RAM of the tile x of one character of the map's table
         self.obj_looked = 0.0
@@ -100,19 +98,13 @@ class Gen5Reader(BlindReader):
         self.fight = (0.0, {}, [])   # when the battle was last looked for, my HP by personality, the enemies
         self.loaded = (0.0, None, set())   # when / in which zone the map files held in RAM were last looked for
 
-    def ram(self):
-        start, view = self.emu._region(RAM0)
-        return view[RAM0 - start:RAM0 - start + RAM_LEN]
+    def at_party(self, field):
+        """Where a field of the save (SAVE5) is from the team's block (the Party, 8 bytes before its first Pokémon)."""
+        return self.save5.offset(field) - self.save5.offset("party")
 
-    def item_descs(self):
-        """Item name -> its description in the ROM's language (the window's bag bubble)."""
-        if not hasattr(self, "_item_descs"):
-            names, descs = self.names.get("items") or [], self.names.get("item_descs") or []
-            self._item_descs = {}
-            for n, d in zip(names, descs):
-                if n and d:
-                    self._item_descs.setdefault(n, d)
-        return self._item_descs
+    def save_at(self):
+        """Offset in RAM of the save's start (SAVE5's 0: negative when the team is too low in RAM to have it whole)."""
+        return self.party_at + PARTY_AT - self.save5.offset("party")
 
     def name_of(self, kind, n):
         v = self.names.get(kind) or []
@@ -141,20 +133,21 @@ class Gen5Reader(BlindReader):
         mem = self.ram()
         if at is None or not 8 <= at <= RAM_LEN - MON:
             return False
-        room, count = (int(v) for v in np.frombuffer(mem[at - 8:at].tobytes(), "<u4"))
+        room, count = (PARTY[5].get(mem, k, at + PARTY_AT) for k in ("capacity", "count"))
         if room == 6 and count == 0:
-            d = at - 8 + self.dex
-            return d + 4 <= RAM_LEN and int.from_bytes(mem[d:d + 4].tobytes(), "little") == 0xBEEFCAFE
+            d = at + PARTY_AT + self.dex
+            save = at + PARTY_AT - self.save5.offset("party")
+            return d + 4 <= RAM_LEN and self.save5.get(mem, "dex_magic", save) == DEX_MAGIC
         return room == 6 and 1 <= count <= 6 and decode(mem[at:at + MON].tobytes()) is not None
 
     def owned(self, dex):
         """The Pokédex says this species was caught (None: not known now)."""
         if not 0 < dex <= 649 or not self.held(self.party_at):
             return None
-        mem, at = self.ram(), self.party_at - 8 + self.dex
-        if int.from_bytes(mem[at:at + 4].tobytes(), "little") != 0xBEEFCAFE:
+        mem, s = self.ram(), self.save_at()
+        if self.save5.get(mem, "dex_magic", s) != DEX_MAGIC:
             return None
-        return bool(int(mem[at + 8 + (dex - 1) // 8]) >> ((dex - 1) % 8) & 1)
+        return bool(int(mem[s + self.save5.offset("dex_caught") + (dex - 1) // 8]) >> ((dex - 1) % 8) & 1)
 
     def pokedex(self):
         """The window's Pokédex tab: {"owned", "seen": the flags as bytes (bit (national number - 1)), "national":
@@ -164,17 +157,16 @@ class Gen5Reader(BlindReader):
         what the Pokédex shows of each. None while the team is not found."""
         if not self.held(self.party_at):
             return None
-        mem, at = self.ram(), self.party_at - 8 + self.dex
-        if int.from_bytes(mem[at:at + 4].tobytes(), "little") != 0xBEEFCAFE:
+        mem, s = self.ram(), self.save_at()
+        if self.save5.get(mem, "dex_magic", s) != DEX_MAGIC:
             return None
-        seen = np.bitwise_or.reduce([np.frombuffer(mem[at + 8 + 0x54 * k:at + 8 + 0x54 * (k + 1)].tobytes(), np.uint8)
-                                     for k in range(1, 5)])
-        return {"owned": mem[at + 8:at + 8 + 0x54].tobytes(), "seen": seen.tobytes(), "national": None}
+        seen = np.bitwise_or.reduce(np.frombuffer(self.save5.get(mem, "dex_seen", s), np.uint8).reshape(4, -1))
+        return {"owned": self.save5.get(mem, "dex_caught", s), "seen": seen.tobytes(), "national": None}
 
     # --- the game's options (the window's Réglages tab) -------------------------------------------------------
-    # One word 0x600 after the team's block (the save's next block, just before the trainer's name): text speed bits
-    # 0-3 (0 slow .. 2 fast), sound 4-5 (0 stereo, 1 mono), battle style bit 6 (1 = set), battle scene bit 7 (1 = off),
-    # save before IR bit 9 (1 = save). Found by changing each one in the game's menu (English White 2: the word
+    # One word after the team's block (SAVE5 "options": the save's next block, just before the trainer's name): text
+    # speed bits 0-3 (0 slow .. 2 fast), sound 4-5 (0 stereo, 1 mono), battle style bit 6 (1 = set), battle scene
+    # bit 7 (1 = off), save before IR bit 9 (1 = save). Found by changing each one in the game's menu (English White 2: the word
     # changed and nothing else in the save's blocks) and checked on the French Black (all five changed, the menu
     # opened again shows them). Bit 10 is set in some saves and not others: not shown by the menu (the Japanese
     # games' kana / kanji line, "CHARACTERS" in the texts). No frame and no button mode in Gen 5.
@@ -211,14 +203,15 @@ class Gen5Reader(BlindReader):
                 self.party()
                 if not self.held(self.party_at):
                     return None
-            mem, block = self.ram(), self.party_at - 8
-            first = int.from_bytes(mem[block + 0x604:block + 0x606].tobytes(), "little")
+            mem, s = self.ram(), self.save_at()
+            first = self.save5.get(mem, "trainer_name", s)[0]
             if not 0x20 <= first < 0xE000:
                 return None
-            b = int(mem[block + 0x600])
+            at = s + self.save5.offset("options")
+            b = int(mem[at])
             if b & 15 == 2:
                 return ""
-            mem[block + 0x600] = (b & 0xF0) | 2
+            mem[at] = (b & 0xF0) | 2
             return ("LENTE", "MOYENNE")[b & 15] if b & 15 < 2 else "?"
         except Exception:  # noqa: BLE001  (memory being rewritten: next time)
             return None
@@ -231,11 +224,11 @@ class Gen5Reader(BlindReader):
                 self.party()
                 if not s or not self.held(self.party_at):
                     return None
-            mem, block = self.ram(), self.party_at - 8
-            first = int.from_bytes(mem[block + 0x604:block + 0x606].tobytes(), "little")
+            mem, base = self.ram(), self.save_at()
+            first = self.save5.get(mem, "trainer_name", base)[0]
             if not 0x20 <= first < 0xE000:   # (the title screen's blank data has no name)
                 return None
-            w = int.from_bytes(mem[block + 0x600:block + 0x602].tobytes(), "little")
+            w = self.save5.get(mem, "options", base)
             words = {**ram4.OPTION_WORDS, "saves": (("Activée", "Save"), ("Désactivée", "No save"))}
             got = {"text_speed": w & 15, "battle_scene": w >> 7 & 1, "battle_style": w >> 6 & 1, "sound": w >> 4 & 3,
                    "save_before_ir": 0 if w >> 9 & 1 else 1}
@@ -270,7 +263,7 @@ class Gen5Reader(BlindReader):
                 # (a Pokémon decrypted in place for a frame while the game changes it: the same block, the same
                 # count: its last reading, for a moment)
                 mem = self.ram()
-                room, count = (int(v) for v in np.frombuffer(mem[self.party_at - 8:self.party_at].tobytes(), "<u4"))
+                room, count = (PARTY[5].get(mem, k, self.party_at + PARTY_AT) for k in ("capacity", "count"))
                 self.blink = getattr(self, "blink", None) or time.time()
                 if room == 6 and count == len(self.last_party) and time.time() - self.blink < 1:
                     return [{**m, "moves": [dict(v) for v in m["moves"]]} for m in self.last_party]
@@ -282,7 +275,7 @@ class Gen5Reader(BlindReader):
             if self.party_at is None:
                 return []
         mem, out = self.ram(), []
-        for k in range(int(mem[self.party_at - 4])):
+        for k in range(int(mem[self.party_at + COUNT_AT])):
             m = decode(mem[self.party_at + MON * k:self.party_at + MON * (k + 1)].tobytes())
             if not m:
                 break
@@ -290,7 +283,7 @@ class Gen5Reader(BlindReader):
             moves = [{"name": self.name_of("moves", mid), "power": 0, "type": "?", "acc": 0, "pp": pp,
                       "max_pp": max(pp, self.full_pp[mid] if mid < len(self.full_pp) else 0)}
                      for mid, pp in zip(m["moves"], m["pp"]) if mid]
-            lo, hi = ram4.exp_ends(self.name, 21, m["species"], m["level"])
+            lo, hi = ram4.exp_ends(self.name, GROWTH_AT[5], m["species"], m["level"])
             out.append({"uid": f"{m['pid']:08x}", "species": name.upper(), "nick": m["nick"] or name, "dex": m["species"],
                         "level": m["level"], "hp": m["hp"], "max_hp": m["max_hp"], "status": ram.status_text((m["status"] & 0x7F | m["status"] >> 4 & 8)),
                         "types": self.types_of(m["species"]),   # (the ROM's base stats: only shown, no fight code reads them)
@@ -300,8 +293,8 @@ class Gen5Reader(BlindReader):
         self.last_party, self.blink = [{**m, "moves": [dict(v) for v in m["moves"]]} for m in out], None
         return out
 
-    # the bag's pockets: (the window's name for it, where it starts in the bag, its slots of 2 x u16)
-    POCKETS = (("items", 0x000, 310), ("key", 0x4D8, 83), ("tm", 0x624, 109), ("medicine", 0x7D8, 48), ("berries", 0x898, 64))
+    # the bag's pockets: (the window's name for it, where it starts in the bag (SAVE5 "bag"), its slots of 2 x u16)
+    POCKETS = POCKETS5
 
     def tm_label(self, item):
         """A machine's name with its move, as the game's bag shows it: "CT01 (Aiguisage)"."""
@@ -318,7 +311,7 @@ class Gen5Reader(BlindReader):
         agent's bag line; the window keeps the item's own name for its icon)."""
         if not self.held(self.party_at):
             return []
-        mem, bag, out = self.ram(), self.party_at - 8 - 0xA00, []
+        mem, bag, out = self.ram(), self.save_at() + self.save5.offset("bag"), []
         if bag < 0:
             return []
         for pocket, at, slots in self.POCKETS:
@@ -330,8 +323,8 @@ class Gen5Reader(BlindReader):
     # --- the event legendaries (`./g event`, legends.py) ------------------------------------------------------
     # Black / White: an event key item counts only with its event key. The script command 0x229 (Liberty Pier's
     # sailor in Castelia, zone 36, and Liberty Garden's lighthouse, zone 237, after CheckItem 0xB8 of the pass) asks
-    # the field code (overlay 10) whether u32 [misc block + 0xB8 + 4 * kind] XOR the trainer's id (u32 +0x614 after
-    # the team's block) equals the game's constant of that kind: kind 0 the Poké Écrin (0x0132B4E5), kind 1 the
+    # the field code (overlay 10) whether u32 [misc block + 0xB8 + 4 * kind] (SAVE5 "event_keys") XOR the trainer's
+    # id (SAVE5 "trainer_id") equals the game's constant of that kind: kind 0 the Poké Écrin (0x0132B4E5), kind 1 the
     # Liberty Pass (0x0132B536); the same table in the four ROMs. The Pokémon Center's deliveryman writes it with the
     # item when the Wonder Card is collected; the pass alone (a bare Action Replay item code) leaves the sailor
     # silent: "Comparé à un paquebot de luxe...". The misc block (save block 52, money and badges) is the one at
@@ -342,28 +335,28 @@ class Gen5Reader(BlindReader):
 
     def event_key_at(self, key):
         """(offset in RAM of the event's u32 key, the value it must hold), None when not known now."""
-        if (key not in self.EVENT_ITEMS or self.misc != 0x8400
+        if (key not in self.EVENT_ITEMS or self.family != "bw"
                 or games.GAMES[self.name]["header"][:3] not in ("IRB", "IRA")):
             return None
         if not self.held(self.party_at):
             self.party()
             if not self.held(self.party_at):
                 return None
-        mem, block = self.ram(), self.party_at - 8
+        mem, s = self.ram(), self.save_at()
         _, kind, const = self.EVENT_ITEMS[key]
-        money = int.from_bytes(mem[block + self.misc:block + self.misc + 4].tobytes(), "little")
-        first = int.from_bytes(mem[block + 0x604:block + 0x606].tobytes(), "little")
-        if money > 9999999 or not 0x20 <= first < 0xE000 or block + self.misc + 0xB8 + 4 * kind + 4 > len(mem):
+        money = self.save5.get(mem, "money", s)
+        first = self.save5.get(mem, "trainer_name", s)[0]
+        at = s + self.save5.offset("event_keys") + 4 * kind
+        if money > 9999999 or not 0x20 <= first < 0xE000 or at + 4 > len(mem):
             return None   # (no save loaded yet: the blank data of the title screen has no name; or memory rewritten)
-        tid = int.from_bytes(mem[block + 0x614:block + 0x618].tobytes(), "little")
-        return block + self.misc + 0xB8 + 4 * kind, const ^ tid
+        return at, const ^ self.save5.get(mem, "trainer_id", s)
 
     def key_items(self):
         """Offset in RAM of the Key Items pocket and its slots, None when the bag is not found."""
         if not self.held(self.party_at):
             return None
         _, at, slots = next(p for p in self.POCKETS if p[0] == "key")
-        return self.party_at - 8 - 0xA00 + at, slots
+        return self.save_at() + self.save5.offset("bag") + at, slots
 
     def event_state(self, key):
         """True: the key item is in the bag with its event key (or the event's Pokémon is already caught: nothing
@@ -411,24 +404,26 @@ class Gen5Reader(BlindReader):
         mem[at:at + 4] = np.frombuffer(struct.pack("<I", want), np.uint8)
         return ""
 
-    # a fighting Pokémon's own structure (0x224 bytes, found by its pointer to the Pokémon it was made from):
-    # species u16 +12, max HP +14, HP +16, level u8 +24; its four moves from +0x104, 14 bytes each: the move
-    # (u16), its PP, its PP when full (the same in Black / White and Black 2 / White 2)
-    BATTLE_MOVES, BATTLE_MOVE = 0x104, 14
-    # the same structure: paralysis, sleep, freeze, burn, poison from +0x20, one u32 each (not 0 while it lasts);
-    # the turns it has been on the field, u8 +0x146 (0 until its first turn is over). Seen on the French Black 2
-    # (paralysis, sleep, the turns) and Black (the turns); the three others by their place in that order
-    BATTLE_STATUS, BATTLE_TURNS = 0x20, 0x146
-    # the same structure, u8 +0x19 (after the level): the Pokémon's number in the battle, 6 x its trainer's client
-    # + its place in its party: 0..5 mine, 12..17 the opponent's (single and double battles against one trainer:
-    # Black, White, Black 2, White 2), 18..23 a second opponent's (by that order; not seen). There is one such
-    # structure per Pokémon of every party (not only the fighting ones), with its HP and status as the battle has
-    # them (two copies of each: the first found is used, as for `enemies`)
-    BATTLE_ID, FOE_IDS = 0x19, range(12, 24)
+    # a fighting Pokémon's own structure (ds_layouts.BATTLE_POKEMON5, found by its pointer to the Pokémon it was
+    # made from; the same in Black / White and Black 2 / White 2): its four moves (BATTLE_MOVE5: the move, its PP,
+    # its PP when full); paralysis, sleep, freeze, burn, poison (one u32 each, not 0 while it lasts); the turns it has
+    # been on the field (0 until its first turn is over). Seen on the French Black 2 (paralysis, sleep, the turns)
+    # and Black (the turns); the three others by their place in that order. Its number in the battle (after the
+    # level): 6 x its trainer's client + its place in its party: 0..5 mine, 12..17 the opponent's (single and double
+    # battles against one trainer: Black, White, Black 2, White 2), 18..23 a second opponent's (by that order; not
+    # seen). There is one such structure per Pokémon of every party (not only the fighting ones), with its HP and
+    # status as the battle has them (two copies of each: the first found is used, as for `enemies`). Mine: number =
+    # its place in the team (personalities can repeat: a copied Pokémon, a trainer's twin Pokémon).
+    # On the field: the trainers' battle parties (ds_layouts.BATTLE_PARTY5) put them first; how many by the battle's
+    # rule (ds_layouts.BATTLE_SETUP5), shared among the opponents (two trainers in a double battle: the first of each)
+    BATTLE_MOVES, BATTLE_MOVE = BATTLE_POKEMON5.offset("moves"), BATTLE_MOVE5.size
+    FOE_IDS = range(12, 24)
+    RULE_FIELD = {0: 1, 1: 2, 2: 3, 3: 1}   # rule -> Pokémon on the field per side (rotation: the front one; not seen)
+    BATTLE_READ = BATTLE_POKEMON5.offset("turns") + 2   # (what is read of it: the battle's status and turns too)
 
     def battle_status(self, raw, h):
         for k, name in enumerate(("PAR", "SLP", "FRZ", "BRN", "PSN")):
-            if raw[h + self.BATTLE_STATUS + 4 * k:h + self.BATTLE_STATUS + 4 * k + 4].strip(b"\0"):
+            if BATTLE_POKEMON5.get(raw, "conditions", h)[k]:
                 return name
         return ""
 
@@ -441,12 +436,14 @@ class Gen5Reader(BlindReader):
         return [balls.TYPES5[t] for t in dict.fromkeys(table[species][2:4]) if t < len(balls.TYPES5)]
 
     def battle(self):
-        """(HP now of my fighting Pokémon by personality, the enemies in front), ({}, []) outside a battle. Sets
+        """(HP now of my fighting Pokémon by personality, the enemies on the field), ({}, []) outside a battle. Sets
         self.fight_pp: {personality: [(move, PP, PP when full)...]} of mine, as the battle has them now (the
-        team's own PP only change when the battle ends)."""
+        team's own PP only change when the battle ends); mine_ids, fight_pp_ids: the same by place in the team
+        ({place: (personality, HP)}, {place: (personality, moves)}); fighters: {0: the place in the team of my
+        Pokémon in front}."""
         if time.time() - self.fight[0] < 0.3:
             return self.fight[1], self.fight[2]
-        self.fight_pp = {}
+        self.fight_pp, self.mine_ids, self.fight_pp_ids, self.foe_by_at = {}, {}, {}, {}
         self.mine_at, self.foe_at = set(), []   # (the structures: all of mine, the enemies' as `foes` lists them)
         raw = self.ram().tobytes()
         u32 = np.frombuffer(raw, "<u4")
@@ -463,34 +460,15 @@ class Gen5Reader(BlindReader):
                 m = decode(raw[mon:mon + MON]) if mon + MON <= len(raw) else None
                 if not m:
                     break
-                h = raw.find(struct.pack("<I", RAM0 + mon))
-                while h >= 0:
-                    if h % 4 == 0 and h + 26 <= len(raw):
-                        species, top, hp = struct.unpack_from("<HHH", raw, h + 12)
-                        if species == m["species"] and raw[h + 24] == m["level"] and hp <= top == m["max_hp"]:
-                            if raw[h + self.BATTLE_ID] in self.FOE_IDS and m["pid"] not in own:
-                                foe_hp.setdefault(raw[h + self.BATTLE_ID],
-                                                  (hp, self.battle_status(raw, h) if h + 0x148 <= len(raw) else ""))
-                            if m["pid"] in own:
-                                mine[m["pid"]] = hp
-                                self.mine_at.add(h)
-                                # (not `at`: the party copy's next Pokémon are found from it; seen: a second
-                                # team member's structure never found)
-                                ms = h + self.BATTLE_MOVES
-                                slots = [struct.unpack_from("<HBB", raw, ms + self.BATTLE_MOVE * j) for j in range(4)
-                                         if ms + self.BATTLE_MOVE * 4 <= len(raw)]
-                                if slots and all(a == b and pp <= top_pp <= 64 for (a, pp, top_pp), b in zip(slots, m["moves"])):
-                                    self.fight_pp[m["pid"]] = [s for s in slots if s[0]]
-                            elif m["pid"] not in seen:
-                                seen.add(m["pid"])
-                                self.foe_at.append(h)
-                                foes.append({"species": self.name_of("species", species).upper(), "dex": species, "ot": m["ot"],
-                                             "level": m["level"], "hp": hp, "max_hp": top,
-                                             "types": self.types_of(species),
-                                             "status": self.battle_status(raw, h) if h + 0x148 <= len(raw) else "",
-                                             "turns": raw[h + self.BATTLE_TURNS] if h + 0x148 <= len(raw) else None})
-                            break
-                    h = raw.find(struct.pack("<I", RAM0 + mon), h + 1)
+                got = self.fight_struct(raw, mon, m)
+                if got:
+                    self.fight_record(raw, m, got, own, mine, foes, seen, foe_hp)
+        self.rule = self.battle_rule(raw) if foes else None
+        field = self.foe_field(raw) if foes else None
+        if field:   # (only the ones on the field; a trainer's next ones wait in its party)
+            foes = [self.foe_by_at.get(h) or self.foe_entry(raw, h, self.foe_ot(raw, h)) for h in field]
+            self.foe_at = list(field)
+        self.fighters = self.front_fighters(raw) if foes else {}
         self.fight = (time.time(), mine, foes)
         # the opponents' whole parties in party order, a ball each ("ok" / "status" / "ko"); one not read this time
         # (its party copy being rewritten: it does not decode) keeps its last reading while the battle goes on
@@ -500,40 +478,234 @@ class Gen5Reader(BlindReader):
         self.foe_balls = [ram.ball_state(*foe_hp[k]) for k in sorted(foe_hp)]
         return mine, foes
 
+    def fight_struct(self, raw, mon, m):
+        """battle's search of the battle structure of the party copy's Pokémon m (at `mon` in raw): the first pointer
+        to it whose structure has m's species, level and max HP: (its offset, species, max HP, HP, battle number);
+        None."""
+        h = raw.find(struct.pack("<I", RAM0 + mon))
+        while h >= 0:
+            if h % 4 == 0 and h + BATTLE_POKEMON5.offset("battle_id") + 1 <= len(raw):
+                species, top, hp, level, bid = (BATTLE_POKEMON5.get(raw, k, h) for k in (
+                    "species", "max_hp", "hp", "level", "battle_id"))
+                if species == m["species"] and level == m["level"] and hp <= top == m["max_hp"]:
+                    return h, species, top, hp, bid
+            h = raw.find(struct.pack("<I", RAM0 + mon), h + 1)
+        return None
+
+    def fight_record(self, raw, m, got, own, mine, foes, seen, foe_hp):
+        """battle's account of the structure `got` (fight_struct) of the Pokémon m: an opponent's HP and status in
+        foe_hp; mine (own: the team's personalities): its HP in mine, its PP in fight_pp; a foe not seen yet in
+        foes."""
+        h, species, top, hp, bid = got
+        whole = h + self.BATTLE_READ <= len(raw)
+        if bid in self.FOE_IDS and m["pid"] not in own:
+            foe_hp.setdefault(bid, (hp, self.battle_status(raw, h) if whole else ""))
+        if m["pid"] in own:
+            mine[m["pid"]] = hp
+            self.mine_ids[bid] = (m["pid"], hp)
+            self.mine_at.add(h)
+            # (not `at`: the party copy's next Pokémon are found from it; seen: a second
+            # team member's structure never found)
+            ms = h + self.BATTLE_MOVES
+            slots = [tuple(BATTLE_MOVE5.read(raw, ms + self.BATTLE_MOVE * j).values())
+                     for j in range(4) if ms + self.BATTLE_MOVE * 4 <= len(raw)]
+            if slots and all(a == b and pp <= top_pp <= 64 for (a, pp, top_pp), b in zip(slots, m["moves"])):
+                self.fight_pp[m["pid"]] = [s for s in slots if s[0]]
+                self.fight_pp_ids[bid] = (m["pid"], self.fight_pp[m["pid"]])
+            return
+        foe = self.foe_by_at.setdefault(h, self.foe_entry(raw, h, m["ot"]))
+        if m["pid"] not in seen:
+            seen.add(m["pid"])
+            self.foe_at.append(h)
+            foes.append(foe)
+
+    def foe_entry(self, raw, h, ot):
+        """An opponent's Pokémon as `enemies` lists it, from its battle structure at h (ot: its trainer's number)."""
+        species, top, hp, level = (BATTLE_POKEMON5.get(raw, k, h) for k in ("species", "max_hp", "hp", "level"))
+        whole = h + self.BATTLE_READ <= len(raw)
+        return {"species": self.name_of("species", species).upper(), "dex": species, "ot": ot,
+                "level": level, "hp": hp, "max_hp": top,
+                "types": self.types_of(species),
+                "status": self.battle_status(raw, h) if whole else "",
+                "turns": BATTLE_POKEMON5.get(raw, "turns", h) if whole else None}
+
+    @staticmethod
+    def foe_ot(raw, h):
+        """The trainer's number of the Pokémon whose battle structure is at h (its copy in the battle's party), None
+        when it does not read."""
+        at = BATTLE_POKEMON5.get(raw, "pokemon", h) - RAM0
+        m = decode(raw[at:at + MON]) if 0 <= at <= len(raw) - MON else None
+        return m["ot"] if m else None
+
+    @staticmethod
+    def battle_rule(raw):
+        """The battle's rule (BATTLE_SETUP5: 0 single, 1 double, 2 triple, 3 rotation), None when not found."""
+        at = raw.find(b"btl_setup.c\0")
+        while at >= 0:
+            if raw[at - 0x14:at - 0x12] == b"DU" and at + 0x18 + BATTLE_SETUP5.size <= len(raw):
+                s = BATTLE_SETUP5.read(raw, at + 0x18)
+                if s["competitor"] <= 4 and s["rule"] <= 3:
+                    return s["rule"]
+            at = raw.find(b"btl_setup.c\0", at + 1)
+        return None
+
+    def foe_field(self, raw):
+        """The opponents' Pokémon on the field: their structures (offsets), the first ones of each opponent's battle
+        party (found by a pointer to one of its structures), as many as the rule puts on the field per side, shared
+        among the opponents; None when no party is found."""
+        w = np.frombuffer(raw[:len(raw) // 4 * 4], "<u4")
+        parties = {}   # the opponent's client -> its party's structures
+        for h in self.foe_by_at:
+            client = BATTLE_POKEMON5.get(raw, "battle_id", h) // 6
+            if client in parties:
+                continue
+            for x in np.flatnonzero(w == RAM0 + h).tolist():
+                got = self.battle_party(raw, x, client)
+                if got:
+                    parties[client] = got
+                    break
+        if not parties:
+            return None
+        per = max(1, self.RULE_FIELD.get(self.rule, 1) // len(parties))
+        return [h for c in sorted(parties) for h in parties[c][:per]]
+
+    @staticmethod
+    def battle_party(raw, x, client):
+        """foe_field's check of a pointer to a structure at word x: the battle party around it (BATTLE_PARTY5: six
+        pointers, the count) whose structures are all of that client's, as offsets; None."""
+        top = len(raw) - BATTLE_POKEMON5.size
+        for s in range(max(x - 5, 0), x + 1):
+            if 4 * s + BATTLE_PARTY5.size > len(raw):
+                break
+            p = BATTLE_PARTY5.read(raw, 4 * s)
+            ptrs, n = p["members"], p["count"]
+            if not x - s < n <= 6 or any(ptrs[n:]):
+                continue
+            hs = [q - RAM0 for q in ptrs[:n]]
+            if all(0 <= h <= top and BATTLE_POKEMON5.get(raw, "battle_id", h) // 6 == client
+                   and 1 <= BATTLE_POKEMON5.get(raw, "species", h) <= 649 for h in hs):
+                return hs
+        return None
+
+    def front_fighters(self, raw):
+        """{0: the place in the team of my Pokémon in front} (its battle number, when the team has that Pokémon
+        there), {} when not found."""
+        front = self.front(raw)
+        if not front or not self.held(self.party_at):
+            return {}
+        bid = BATTLE_POKEMON5.get(raw, "battle_id", front[0])
+        pid = self.mine_ids.get(bid, (None, None))[0]
+        if pid is not None and bid < int(raw[self.party_at - 4]) and pid == int.from_bytes(
+                raw[self.party_at + MON * bid:self.party_at + MON * bid + 4], "little"):
+            return {0: bid}
+        return {}
+
     def in_battle(self):
         return getattr(self, "battle_kind", 1) if self.fight[2] else 0
 
     def fighter(self, h):
-        """A fighting Pokémon's structure (above) as damage_ds wants it: species +0xC, max HP +0xE, HP +0x10, item
-        +0x12, ability +0x16, level +0x18, status +0x20, attack / defence / sp. attack / sp. defence / speed u16 from
-        +0xEE, two types +0xF8, stat stages from +0xFC (the same order, then accuracy, evasion; 6 neutral), moves
-        +0x104. Seen on the French Black and Black 2: the stats, types, ability and held item (Charcoal) against the
-        team's, Tail Whip / Leer lowering the defence's stage."""
+        """A fighting Pokémon's structure (BATTLE_POKEMON5: species, max HP, HP, item, ability, level, status, attack /
+        defence / sp. attack / sp. defence / speed, two types, stat stages (the same order, then accuracy, evasion;
+        6 neutral), moves) as damage_ds wants it. Seen on the French Black and Black 2: the stats, types, ability and
+        held item (Charcoal) against the team's, Tail Whip / Leer lowering the defence's stage."""
         import damage_ds
-        raw = self.ram()[h:h + 0x150].tobytes()
-        u16 = lambda o: int.from_bytes(raw[o:o + 2], "little")  # noqa: E731
-        st = raw[0xFC:0x103]
-        return {"species": u16(0xC), "max_hp": u16(0xE), "hp": u16(0x10), "item": u16(0x12), "ability": u16(0x16),
-                "level": raw[0x18], "atk": u16(0xEE), "def": u16(0xF0), "spa": u16(0xF2), "spd": u16(0xF4),
-                "spe": u16(0xF6), "types": [damage_ds.TYPES5[t] for t in raw[0xF8:0xFA] if t < len(damage_ds.TYPES5)],
-                "stages": {"atk": st[0], "def": st[1], "spa": st[2], "spd": st[3]}, "stages_all": list(st),
-                "moves": [u16(self.BATTLE_MOVES + self.BATTLE_MOVE * j) for j in range(4)],
+        b = BATTLE_POKEMON5.read(self.ram()[h:h + self.BATTLE_READ].tobytes())
+        st = b["stat_stages"]
+        return {"species": b["species"], "max_hp": b["max_hp"], "hp": b["hp"], "item": b["held_item"],
+                "ability": b["ability"], "level": b["level"], "atk": b["attack"], "def": b["defense"],
+                "spa": b["sp_attack"], "spd": b["sp_defense"], "spe": b["speed"],
+                "types": [damage_ds.TYPES5[t] for t in b["types"] if t < len(damage_ds.TYPES5)],
+                "stages": {"atk": st[0], "def": st[1], "spa": st[2], "spd": st[3]}, "stages_all": st,
+                "moves": [BATTLE_MOVE5.get(b["moves"], "move", self.BATTLE_MOVE * j) for j in range(4)],
                 "friendship": None, "weight": None, "ivs": None}
 
-    def front(self):
+    def front(self, raw=None):
         """My fighting Pokémon's structures in the battle's order, the ones on the field first: the battle's party of
         the player (six pointers to the structures, then their count; the battle moves the one sent to the front),
         found by a pointer to one of them; [] when not found."""
         mine = {RAM0 + h for h in getattr(self, "mine_at", ())}
-        raw = self.ram().tobytes()
+        raw = self.ram().tobytes() if raw is None else raw
         w = np.frombuffer(raw[:len(raw) // 4 * 4], "<u4")
         for h in sorted(mine):
             for x in np.flatnonzero(w == h).tolist():
-                for s in range(max(x - 5, 0), x + 1):
-                    ptrs, n = w[s:s + 6].tolist(), raw[4 * s + 24]
-                    if x - s < n <= 6 and all(p in mine for p in ptrs[:n]) and not any(ptrs[n:]):
-                        return [p - RAM0 for p in ptrs[:n]]
+                got = self.front_party(w, raw, mine, x)
+                if got is not None:
+                    return got
         return []
+
+    @staticmethod
+    def front_party(w, raw, mine, x):
+        """front's check of a pointer to one of my structures at word x: the battle's party around it (its six
+        pointers to my structures, then their count), as offsets; None."""
+        for s in range(max(x - 5, 0), x + 1):
+            ptrs, n = w[s:s + 6].tolist(), raw[4 * s + 24]
+            if x - s < n <= 6 and all(p in mine for p in ptrs[:n]) and not any(ptrs[n:]):
+                return [p - RAM0 for p in ptrs[:n]]
+        return None
+
+    # the battle's team screen (PLIST5): where its cards, a card page's big button (the Pokémon's name over SHIFT /
+    # ECHANGER, or IN BATTLE / AU COMBAT, CANNOT BATTLE) and the back button are touched
+    PLIST_TAG = b"b_plist_main.c\0"
+    TEAM_SPOTS = ((64, 24), (192, 32), (64, 72), (192, 80), (64, 120), (192, 128))
+    TEAM_SEND, TEAM_BACK = (128, 70), (240, 172)
+
+    @classmethod
+    def plist(cls, raw):
+        """The battle's team screen when it is open (PLIST5, in the main RAM raw): (its cards [(Pokémon's offset in
+        the battle's copy of the team, species, HP, max HP)], the card touched, its page shown, the mode (2 after a
+        K.O.)); None."""
+        at = raw.find(cls.PLIST_TAG)
+        while at >= 0 and raw[at - 0x14:at - 0x12] != b"DU":   # (a live heap block: "UD")
+            at = raw.find(cls.PLIST_TAG, at + 1)
+        if at < 0 or at + 0x18 + PLIST5.size > len(raw):
+            return None
+        p = PLIST5.read(raw, at + 0x18)
+        cards = []
+        for c in PLIST_CARD5.read_array(p["cards"], 6):
+            if not c["pokemon"]:
+                break
+            if not (RAM0 <= c["pokemon"] <= RAM0 + len(raw) - MON and 1 <= c["species"] <= 649):
+                return None
+            cards.append((c["pokemon"] - RAM0, c["species"], c["hp"], c["max_hp"]))
+        asked = p["asked"] - RAM0
+        mode = PLIST_ASKED5.get(raw, "mode", asked) if 0 <= asked <= len(raw) - PLIST_ASKED5.size else None
+        if not cards or p["chosen"] > 6 or p["page"] > 1:
+            return None
+        return cards, p["chosen"], p["page"], mode
+
+    def team_screen(self, frame=None, party=None):
+        """The battle's team screen (the Pokémon to send after a K.O., the POKéMON command; Gen 4's words), for
+        `menu:` and for play4 (`fight` / `text` stop there: A would take the card under the cursor): the list of
+        cards or a card's page; None when it is not open (read in memory: frame unused)."""
+        if self.on_map():
+            return None
+        raw = self.ram().tobytes()
+        got = self.plist(raw)
+        if got is None:
+            return None
+        cards, chosen, page, mode = got
+        field = self.RULE_FIELD.get(getattr(self, "rule", None), 1)
+
+        def card(j):
+            at, species, hp, top = cards[j]
+            m = decode(raw[at:at + MON])
+            name = (m["nick"] if m else "") or self.name_of("species", species)
+            what = "K.O." if not hp else "au combat" if j < field else ""
+            return f"{name}{' N.' + str(m['level']) if m else ''} PV {hp}/{top}{' (' + what + ')' if what else ''}"
+        back = f"touch {self.TEAM_BACK[0]} {self.TEAM_BACK[1]} ou press \"b\""
+        send = f"touch {self.TEAM_SEND[0]} {self.TEAM_SEND[1]}"
+        if page and chosen < len(cards):
+            return (f"battle_team_page (page de {card(chosen)} ; son grand bouton au milieu {send} l'envoie au combat, "
+                    "sauf s'il affiche IN BATTLE / AU COMBAT ou CANNOT BATTLE (déjà au combat, K.O.) ; résumé et "
+                    f"capacités en bas ; retour à la liste : {back})")
+        head = ("ton Pokémon est K.O. : quel Pokémon envoyer au combat ?" if mode == 2 else
+                "quel Pokémon envoyer au combat ?")
+        return (f"battle_team ({head} (toucher sa carte montre sa page, puis son grand bouton au milieu {send} "
+                f"l'envoie ; ni un K.O. ni un Pokémon déjà au combat) ; "
+                + " ; ".join(f"{card(j)} touch {self.TEAM_SPOTS[j][0]} {self.TEAM_SPOTS[j][1]}"
+                             for j in range(len(cards)))
+                + (" ; pas de retour : un Pokémon doit remplacer celui qui est K.O.)" if mode == 2 else
+                   f" ; retour {back})"))
 
     def weather(self):
         """The battle's weather: {"sun"} / {"rain"} / set(), None when not found. The game's heap blocks carry their
@@ -586,21 +758,23 @@ class Gen5Reader(BlindReader):
     TEXT_ROWS = ((4, 44), (146, 190))   # where a text box shows on the top screen: a balloon up or down
     TEXT_GRACE = 70                     # frames a balloon may stay closed between two lines of one dialogue
 
+    X0 = MAP_OBJECT5.offset("x")   # (a character's entry, from its tile x: the readers keep the tile x's offset)
+
     def slot(self, at):
         """The character whose tile x is at `at`: (number, zone, x, z, way it faces, its second word of flags),
         None when the place is not one in use."""
         mem = self.ram()
         if at < 0x40 or at + 0x18 > RAM_LEN:
             return None
-        w = np.frombuffer(mem[at - 0x3C:at + 0x14].tobytes(), "<u4")
-        status, ident, way, x, z = int(w[0]), int(w[2]), int(w[6]) & 0xFFFF, int(w[15]) & 0xFFFF, int(w[16]) & 0xFFFF
+        e = READ_MAP_OBJECT5(mem[at - self.X0:at - self.X0 + MAP_OBJECT5.offset("fz") + 4].tobytes())
+        status, way, x, z = e["status"], e["facing"], e["x"], e["z"]
         # (flags 0xFFFF....: a stale copy of the player's entry at tile 0, 0, found before the real one in a Black 2
         # state on Route 19: the whole map was read around (0, 0))
-        if not status & 1 or status >> 20 or x >= 4096 or z >= 4096 or way > 3 or int(w[1]) >> 16 == 0xFFFF:
+        if not status & 1 or status >> 20 or x >= 4096 or z >= 4096 or way > 3 or e["flags"] >> 16 == 0xFFFF:
             return None
-        if abs(int(w[17]) - (x * 0x10000 + 0x8000)) > 0x18000 or abs(int(w[19]) - (z * 0x10000 + 0x8000)) > 0x18000:
+        if abs(e["fx"] - (x * 0x10000 + 0x8000)) > 0x18000 or abs(e["fz"] - (z * 0x10000 + 0x8000)) > 0x18000:
             return None
-        return ident & 0xFFFF, ident >> 16, x, z, way, int(w[1])
+        return e["number"], e["zone"], x, z, way, e["flags"]
 
     def objects(self):
         """The map's characters: (number, zone, x, z, way); the player has the number 255. [] when not on a map."""
@@ -631,37 +805,33 @@ class Gen5Reader(BlindReader):
                 out.append(o)
         return out
 
-    def player(self):
-        return next((o for o in self.objects() if o[0] == 255), None)
-
-    # a character's sprite: u16 -0x30 from its tile x (the events file's sprite, character entry +2: matched on every
+    # a character's sprite (MAP_OBJECT5 "sprite": the events file's sprite, character entry +2: matched on every
     # character of Route 1, French Black). The ones that are no character, the same in the four games: the item balls
     # (110, and 210 / 216 in some routes: all carry the item scripts 7000+, and Foongus / Amoonguss hiding as an item
     # take 210 / 216 with their own script 10510 / 10511, Black Routes 6 and 10), the Strength boulders (0x2003,
     # 0x2005: 3D models; the common script 10000; 0x2003 seen on Black 2's Route 18)
-    O_GFX = -0x30
     ITEM_GFX = {110: "Poké Ball", 210: "Poké Ball", 216: "Poké Ball"}
     THING_GFX = {0x2003: "boulder", 0x2005: "boulder"}   # (games.THINGS keys)
-    # Trainers (full_map's "trainer": "new" / "beaten"): a person whose script (u16 -0x28 from its tile x, the events
+    # Trainers (full_map's "trainer": "new" / "beaten"): a person whose script (MAP_OBJECT5 "script", the events
     # file's character +0x0A) is a trainer's, 3000 + n, or 5000 + n for the second one of a double-battle pair (taken
     # as the same trainer, as in Gen 4; White 2's Route 20 has 3175 / 5175: not tried in the game). Gym leaders and
     # story battles have their map's own scripts (White 2's Route 20 scene at (159, 645): script 4): no key. Beaten =
-    # a bit of the save's event flags, counted from the save blocks' start in RAM (the team - 8): TRAINER_BIT0 + n
-    # (Black 2 / White 2: flag 2400 + n of the array at +0x73F0; Black / White: 0x762D bit 4 for n = 0, flag 492 + n
-    # if its array is at +0x75F0). Found by talking to trainers with bits set / cleared (no decomp of these games):
+    # a bit of the save's event flags (SAVE5 "event_flags"): TRAINER_FLAG0 + n (Black 2 / White 2: flag 2400 + n of
+    # the array at +0x73F0 from the team's block; Black / White: 0x762D bit 4 for n = 0, flag 492 + n if its array
+    # is at +0x75F0). Found by talking to trainers with bits set / cleared (no decomp of these games):
     # Black 2 Route 18, 3419 / 3422 not beaten (their bits set: no battle; a bit either side: the battle); Black,
     # Striaton's gym, 3009 / 3010 beaten (their bits cleared: they battle again).
-    O_SCRIPT = -0x28
     TRAINER_SCRIPTS = ((3000, 4000), (5000, 6000))
-    TRAINER_BIT0 = {"bw": 0x762D * 8 + 4, "b2w2": 0x751C * 8}
+    TRAINER_FLAG0 = {"bw": 492, "b2w2": 2400}
 
     def trainer_state(self, script, block):
-        """"new" / "beaten" for a person with this script (block: the save blocks' start in RAM), None when no
+        """"new" / "beaten" for a person with this script (block: the team's block in RAM), None when no
         trainer's."""
         for lo, hi in self.TRAINER_SCRIPTS:
             if lo <= script < hi:
-                n = self.TRAINER_BIT0["b2w2" if self.misc == 0x8300 else "bw"] + script - lo
-                return "beaten" if int(self.ram()[block + n // 8]) >> (n % 8) & 1 else "new"
+                n = self.TRAINER_FLAG0[self.family] + script - lo
+                flags = block + self.at_party("event_flags")
+                return "beaten" if int(self.ram()[flags + n // 8]) >> (n % 8) & 1 else "new"
         return None
 
     def map_objects(self, detail=False):
@@ -679,7 +849,7 @@ class Gen5Reader(BlindReader):
             o = self.slot(at)
             if not o or o[0] == 255:
                 continue
-            gfx = int.from_bytes(mem[at + self.O_GFX:at + self.O_GFX + 2].tobytes(), "little")
+            gfx = MAP_OBJECT5.get(mem, "sprite", at - self.X0)
             if gfx in self.ITEM_GFX:
                 kind, what = "item", self.ITEM_GFX[gfx]
             elif gfx in self.THING_GFX:
@@ -690,10 +860,10 @@ class Gen5Reader(BlindReader):
                  **(games.thing(self.THING_GFX[gfx]) if kind == "thing" else {})}
             if detail and what:
                 d["what"] = what
-            script = int.from_bytes(mem[at + self.O_SCRIPT:at + self.O_SCRIPT + 2].tobytes(), "little")
+            script = MAP_OBJECT5.get(mem, "script", at - self.X0)
             if kind == "person" and 3000 <= script < 6000:
                 if not block:
-                    block.append(self.party_at - 8 if self.held(self.party_at) else None)
+                    block.append(self.party_at + PARTY_AT if self.held(self.party_at) else None)
                 state = self.trainer_state(script, block[0]) if block[0] is not None else None
                 if state:
                     d["trainer"] = state
@@ -705,7 +875,7 @@ class Gen5Reader(BlindReader):
         Route 7, 2 on its walkways, between the two on a ramp); None when not known."""
         if self.obj_at is None or not self.player():
             return None
-        return int.from_bytes(self.ram()[self.obj_at + 12:self.obj_at + 16].tobytes(), "little", signed=True) / 65536
+        return MAP_OBJECT5.get(self.ram(), "fy", self.obj_at - self.X0) / 65536
 
     def saved_zone(self):
         """The zone the save data names: the one of the last door taken."""
@@ -713,8 +883,7 @@ class Gen5Reader(BlindReader):
             self.party()
             if self.party_at is None:
                 return -1
-        at = self.party_at - 8 + 0x704
-        return int.from_bytes(self.ram()[at:at + 2].tobytes(), "little")
+        return self.save5.get(self.ram(), "zone", self.save_at())
 
     def map_id(self):
         """The zone the player stands in. Outdoors the zones follow each other with no door: the matrix of the
@@ -728,10 +897,6 @@ class Gen5Reader(BlindReader):
             if here < 0xFFFF:
                 return here
         return zone
-
-    def position(self):
-        p = self.player()
-        return (self.map_id(), p[2], p[3]) if p else ("-", 0, 0)
 
     def seamless(self, before, after):
         """Zone `before` -> zone `after` is walked across with no door: both are pieces of one matrix larger than a
@@ -764,15 +929,14 @@ class Gen5Reader(BlindReader):
         return ram4.ds_player_icon(self)
 
     def player_sprite(self):
-        """(sprite id, facing) of the player now (his entry's u16 -0x30), None off the map."""
+        """(sprite id, facing) of the player now (his entry's sprite), None off the map."""
         if not self.objects():   # (finds the table)
             return None
         for k in [0] + [k for k in range(-48, 49) if k]:
             at = self.obj_at + 0x100 * k
             o = self.slot(at)
             if o and o[0] == 255:
-                gfx = int.from_bytes(self.ram()[at + self.O_GFX:at + self.O_GFX + 2].tobytes(), "little")
-                return gfx, self.DIRS[o[4]]
+                return MAP_OBJECT5.get(self.ram(), "sprite", at - self.X0), self.DIRS[o[4]]
         return None
 
     def who(self, gfx):
@@ -865,10 +1029,9 @@ class Gen5Reader(BlindReader):
         frame = self.emu.frame()
         return bool(p and p[5] & self.SCRIPT) or bool(self.box_open(frame)) or bool(p and self.cgear_box(frame))
 
-    # the save data's C-Gear bytes, after the team's block (by `misc`, the family): the C-Gear is on, the player has
-    # it. Black 2 / White 2 +0x322E / +0x322F, Black / White +0x3229 / +0x3227 (seen in both: 0 0 before it is given,
-    # 1 1 on, 0 1 off, switched by its power button too; bit 2 of +0x601 follows "on" as well)
-    CGEAR = {0x8300: (0x322E, 0x322F), 0x8400: (0x3229, 0x3227)}
+    # the save data's C-Gear bytes (SAVE5 "cgear_on", "cgear_got"): the C-Gear is on, the player has it (seen in
+    # both families: 0 0 before it is given, 1 1 on, 0 1 off, switched by its power button too; bit 2 of the options
+    # word's second byte follows "on" as well)
     CGEAR_MSG = (128, 30)   # (a touch there passes its messages: A does not in Black / White)
 
     def cgear(self):
@@ -878,10 +1041,10 @@ class Gen5Reader(BlindReader):
                 self.party()
             except Exception:  # noqa: BLE001  (memory being rewritten: not known now)
                 pass
-        if self.misc not in self.CGEAR or not self.held(self.party_at):
+        if not self.held(self.party_at):
             return None
-        mem, at = self.ram(), self.party_at - 8
-        on, got = (int(mem[at + k]) for k in self.CGEAR[self.misc])
+        mem, s = self.ram(), self.save_at()
+        on, got = (self.save5.get(mem, k, s) for k in ("cgear_on", "cgear_got"))
         return ("on" if on else "off") if got == 1 and on <= 1 else None
 
     def cgear_ask(self):
@@ -1006,9 +1169,11 @@ class Gen5Reader(BlindReader):
         grid, ways, self.entries, here = {}, {}, {}, set()
         levels, hat, hcache, mem = {}, self.heights_at(), {}, self.ram()
 
-        def level(b):
-            """The height of a flat tile's entry b (None: not known; 4094, 4095 and more: no height of their own)."""
-            if hat is None or b >= 4094:
+        def level(e):
+            """The height of a flat tile, by its plane entry e: (slope, entry b in the field's table of heights) (None:
+            sloped, or not known; b 4094, 4095 and more: no height of their own)."""
+            slope, b = e
+            if slope or hat is None or b >= 4094:
                 return None
             if b not in hcache:
                 v = -int.from_bytes(mem[hat + 4 * b:hat + 4 * b + 4].tobytes(), "little", signed=True) / 65536
@@ -1025,37 +1190,40 @@ class Gen5Reader(BlindReader):
                 here.add(zones[j * width + i] if zones else zone)
                 up = self.world.piece2(files[j * width + i])
                 planes = None if up else self.world.planes.get(files[j * width + i])
-
-                def kind(f):
-                    return self.world.LEDGES.get(f >> 16) or ("~" if f & 0x10 else '"' if f & 0x20 else "#" if f & 1 else ".")
-                for dz, row in enumerate(piece):
-                    for dx, f in enumerate(row):
-                        # (a walkway's tile, kind 0xBE, in the ground layer: its pillar or its end, a wall from below
-                        # though its flags say nothing: seen on Route 7)
-                        c = "#" if up and f >> 16 == 0xBE else kind(f)
-                        if up:   # (two levels: "=" where the upper one can be walked over grass, water or ground: a
-                            # walkway, a bridge. Over a wall it stays a wall: trees, a tower's roof, out of reach;
-                            # where the upper one is a wall the ground is all there is: most of a town's upper layer)
-                            c2 = kind(up[dz][dx])
-                            if c2 != c and c2 in '."' and c in '."~':
-                                c = "="
-                        grid[(32 * i + dx, 32 * j + dz)] = c
-                        if planes and c in '."':   # (a flat tile's height: goto takes no step of more than 1)
-                            slope, b = planes[dz][dx]
-                            h = None if slope else level(b)
-                            if h is not None:
-                                levels[(32 * i + dx, 32 * j + dz)] = h
+                self.walk_piece(piece, up, planes, 32 * i, 32 * j, grid, levels, level)
         for zid in here | {zone}:
             for x, zz, way in self.world.warps(zid):
-                if (x, zz) in grid:
-                    if way and grid[(x, zz)] == "#":
-                        self.entries[(x, zz)] = way     # a door or stairs in a wall: walked into, its way
-                    if way:
-                        ways[(x, zz)] = way             # and when the player stands on it: one more step, its way
-                    grid[(x, zz)] = "D"
+                if (x, zz) not in grid:
+                    continue
+                if way and grid[(x, zz)] == "#":
+                    self.entries[(x, zz)] = way     # a door or stairs in a wall: walked into, its way
+                if way:
+                    ways[(x, zz)] = way             # and when the player stands on it: one more step, its way
+                grid[(x, zz)] = "D"
         objs = self.objects()
         self.last_grid, self.levels = grid, levels
         return grid, {(o[2], o[3]) for o in objs if o[0] != 255}, (p[2], p[3]), ways
+
+    def walk_piece(self, piece, up, planes, bx, bz, grid, levels, level):
+        """walk_grid's work on one piece of map (its first tile at bx, bz): its tiles' characters into grid, the
+        heights of its flat tiles into levels. up: its upper layer (None: one level); planes: its tiles' (slope,
+        height entry) (None on two levels); level: walk_grid's height of a plane entry."""
+        def kind(f):
+            return self.world.LEDGES.get(f >> 16) or ("~" if f & 0x10 else '"' if f & 0x20 else "#" if f & 1 else ".")
+        for dz, row in enumerate(piece):
+            for dx, f in enumerate(row):
+                # (a walkway's tile, kind 0xBE, in the ground layer: its pillar or its end, a wall from below
+                # though its flags say nothing: seen on Route 7)
+                c = "#" if up and f >> 16 == 0xBE else kind(f)
+                # (two levels: "=" where the upper one can be walked over grass, water or ground: a walkway, a
+                # bridge. Over a wall it stays a wall: trees, a tower's roof, out of reach; where the upper one is a
+                # wall the ground is all there is: most of a town's upper layer)
+                if up and (c2 := kind(up[dz][dx])) != c and c2 in '."' and c in '."~':
+                    c = "="
+                grid[(bx + dx, bz + dz)] = c
+                # (a flat tile's height: goto takes no step of more than 1)
+                if planes and c in '."' and (h := level(planes[dz][dx])) is not None:
+                    levels[(bx + dx, bz + dz)] = h
 
     def full_map(self):
         """The window's minimap (ram4.ds_full_map): walk_grid's tiles, where each warp leads (the place of its zone),
@@ -1170,11 +1338,11 @@ class Gen5Reader(BlindReader):
         return self.said
 
     # --- the PC's boxes -----------------------------------------------------------------------------------------
-    # In the save before the team's block (PKHeX's SAV5 layout, checked in RAM on the French Black 2 and Black):
-    # the boxes' layout 0x18E00 before it (the current box u8 +0, the 24 names +4 (20 UTF-16 each), the wallpapers
-    # +0x3C4, the number of boxes open +0x3DD: 8 at first, 16 and 24 as they fill up), then the 24 boxes from +0x400
-    # (0x1000 each: 30 Pokémon of 136 bytes, Gen 4's form with a UTF-16 nickname).
-    LAYOUT, BOX_COUNT = 0x18E00, 24
+    # In the save before the team's block (SAVE5: PKHeX's SAV5 layout, checked in RAM on the French Black 2 and
+    # Black): the boxes' layout at the save's start (the current box, the 24 names (20 UTF-16 each), the wallpapers
+    # +0x3C4, the number of boxes open: 8 at first, 16 and 24 as they fill up), then the 24 boxes (0x1000 each: 30
+    # Pokémon of 136 bytes, Gen 4's form with a UTF-16 nickname).
+    BOX_COUNT = 24
 
     def boxes(self):
         """The PC's boxes the game has opened: {"current", "capacity", "boxes": [{"name", "mons": [None or a
@@ -1184,36 +1352,24 @@ class Gen5Reader(BlindReader):
                 self.party()
                 if not self.held(self.party_at):
                     return None
-            mem, at = self.ram(), self.party_at - 8 - self.LAYOUT
+            mem, at, sv = self.ram(), self.save_at(), self.save5
             if at < 0:
                 return None
-            raw = mem[at:at + 0x400 + 0x1000 * self.BOX_COUNT].tobytes()
+            raw = mem[at:at + sv.offset("boxes") + BOX5 * self.BOX_COUNT].tobytes()
             cache = getattr(self, "_boxes", None)
             if cache and cache[0] == raw:
                 return self.with_shown(cache[1])
-            current, opened = raw[0], raw[0x3DD]
+            current, opened = sv.get(raw, "current_box"), sv.get(raw, "boxes_open")
             if not 0 < opened <= self.BOX_COUNT or current >= opened:
                 return None
-            groups = ram4.growth_groups(self.name, 21)
+            groups = ram4.growth_groups(self.name, GROWTH_AT[5])
             out = []
             for k in range(opened):
-                words = np.frombuffer(raw[4 + 0x28 * k:4 + 0x28 * (k + 1)], "<u2").tolist()
+                names = sv.offset("box_names") + BOX_NAME * k
+                words = np.frombuffer(raw[names:names + BOX_NAME], "<u2").tolist()
                 name = "".join(chr(w) for w in words[:words.index(0xFFFF)] if w < 0xE000) if 0xFFFF in words else ""
-                mons = []
-                for s in range(30):
-                    o = 0x400 + 0x1000 * k + ram4.BOX_MON * s
-                    m = ram4.decode_box(raw[o:o + ram4.BOX_MON], gen=5)
-                    if m:
-                        group = groups[m["species"]] if m["species"] < len(groups) else 0
-                        level = ram4.level_of(m["exp"], group)
-                        full = m
-                        m = {"slot": s, "species": self.name_of("species", m["species"]).upper(), "dex": m["species"],
-                             "level": level, "nick": m["nick"], "uid": f"{m['pid']:08x}",
-                             "gender": m["gender"], "shiny": m["shiny"],
-                             "item": self.name_of("items", m["item"]) if m["item"] else "", "egg": m["egg"]}
-                        m.update(ram4.box_card(self, full, 5, level, group, self.types_of(full["species"]),
-                                               self.move_and_pp))
-                    mons.append(m)
+                mons = [self.box_slot(raw, sv.offset("boxes") + BOX5 * k + ram4.BOX_MON * s, s, groups)
+                        for s in range(30)]
                 out.append({"name": name.strip(), "mons": mons})
             if not all(b["name"] for b in out):
                 return None
@@ -1223,13 +1379,29 @@ class Gen5Reader(BlindReader):
         except Exception:  # noqa: BLE001  (memory being rewritten: next look)
             return None
 
+    def box_slot(self, raw, o, s, groups):
+        """One slot of a box (`boxes`: its Pokémon at offset o of the boxes' bytes, slot s) in the window's form, or
+        what decode_box gave for an empty one."""
+        m = ram4.decode_box(raw[o:o + ram4.BOX_MON], gen=5)
+        if not m:
+            return m
+        group = groups[m["species"]] if m["species"] < len(groups) else 0
+        level = ram4.level_of(m["exp"], group)
+        full = m
+        m = {"slot": s, "species": self.name_of("species", m["species"]).upper(), "dex": m["species"],
+             "level": level, "nick": m["nick"], "uid": f"{m['pid']:08x}",
+             "gender": m["gender"], "shiny": m["shiny"],
+             "item": self.name_of("items", m["item"]) if m["item"] else "", "egg": m["egg"]}
+        m.update(ram4.box_card(self, full, 5, level, group, self.types_of(full["species"]), self.move_and_pp))
+        return m
+
     # --- the storage system's screen (bottom screen) ----------------------------------------------------------------
     # Gen 5's heap blocks carry the name of the source file that asked for them (header: "UD", size, prev, next, ...,
     # the name +0x14, the data +0x2C): found by name. The box application is "box2_seq.c". Its cursor is a
-    # "cursor_move.c" block: +0 the table of the cursor's places (12 bytes each: x, y on the bottom screen, ...), +0xD
-    # the place now; +0x1C points 0xC into the application's arguments: +0x20 the box shown, +0x22 the slot picked,
-    # +0x23 its box (0xFF: the team), +0x24 1 while a Pokémon (MOVE) or an item (MOVE ITEMS) is held, +0x25 the box
-    # list's first line, +0x34 the number of the screen's step. The table tells the screen: the box (place 30 the
+    # "cursor_move.c" block (ds_layouts.CURSOR5: the table of the cursor's places (x, y on the bottom screen, ...),
+    # the place now), which points into the application's arguments (BOX_ARGS5: the box shown, the slot picked and
+    # its box (0xFF: the team), a Pokémon or an item held, the box list's first line, the number of the screen's
+    # step). The table tells the screen: the box (place 30 the
     # title at (84, 16); a Pokémon's side menu = the places at x 212), the team panel (6 places at x 40 / 80), the
     # box's menu (4 places at x 212, y 60..132), wallpapers (6 places at x 212 from y 12: the first one unused), the
     # box list (place 0 unused, 4 lines 34 apart: box = place - 1 + first line). A question is an "app_taskmenu.c"
@@ -1305,50 +1477,32 @@ class Gen5Reader(BlindReader):
             at = getattr(self, "box_tag_at", None)
             if (at is None or mem[at:at + len(self.BOX_TAG)].tobytes() != self.BOX_TAG
                     or mem[at - 0x14:at - 0x12].tobytes() != b"DU"):
-                self.box_tag_at = None
-                if time.time() - getattr(self, "box_looked", 0.0) < 0.5:   # (the whole memory: not at every look)
+                at = self.box_tag_find(mem)
+                if at is None:
                     return None
-                self.box_looked = time.time()
-                found = self.tagged(mem.tobytes(), self.BOX_TAG)
-                if not found:
-                    return None
-                self.box_tag_at = at = found[0] - 0x18
             raw = mem.tobytes()
-            u32 = lambda o: int.from_bytes(raw[o:o + 4], "little")   # noqa: E731
             curs = self.tagged(raw, self.CURSOR_TAG)
             if not curs:
                 return None
             cur = self.cursor_at = curs[0]
-            param = u32(cur + 0x1C) - RAM0 - 0xC
-            table = u32(cur) - RAM0
-            if not 0 <= param < RAM_LEN - 0x40 or not 0 <= table < RAM_LEN - 12 * 48:
+            param = CURSOR5.get(raw, "box_args", cur) - RAM0 - BOX_ARGS5_POINTED
+            table = CURSOR5.get(raw, "places", cur) - RAM0
+            size = CURSOR_PLACE[5]
+            if not 0 <= param < RAM_LEN - 0x40 or not 0 <= table < RAM_LEN - size * 48:
                 return None
-            shown, pick, pick_box, holding = raw[param + 0x20], raw[param + 0x22], raw[param + 0x23], raw[param + 0x24]
-            first, step, index = raw[param + 0x25], raw[param + 0x34], raw[cur + 0xD]
+            args = BOX_ARGS5.read(raw, param)
+            shown, pick, pick_box, holding = args["box_shown"], args["picked_slot"], args["picked_box"], args["holding"]
+            first, step, index = args["list_first"], args["step"], CURSOR5.get(raw, "index", cur)
             boxes = self.boxes()
             if boxes is None or shown >= len(boxes["boxes"]):
                 return None
             family = "b2w2" if games.GAMES[self.name]["header"][:3] in ("IRE", "IRD") else "bw"
-            mode = None
-            for first_step, m in self.STORAGE_STEPS[family]:
-                if step >= first_step:
-                    mode = m
-            loads = ram4.load_count(self.emu)
-            known = getattr(self, "storage_mode", (None, None, None))
-            if mode:
-                self.storage_mode = (at, mode, loads)
-            elif known[0] == at and known[2] == loads:   # (the same screen: no state loaded since)
-                mode = known[1]
-            elif getattr(self, "pc_choice", (None, None))[1] == loads:   # (just opened: the PC menu's choice)
-                mode = self.pc_choice[0]
-            if mode == "battle":
-                mode = None   # (the Battle Box: not one of the four modes)
+            mode = self.storage_mode_of(step, family, at)
             words = self.box_words()
             word = lambda k: words[k] if k < len(words) else f"#{k}"   # noqa: E731
-            places = [(raw[table + 12 * k], raw[table + 12 * k + 1]) for k in range(48)]
+            places = [(raw[table + size * k], raw[table + size * k + 1]) for k in range(48)]
             party = self.party()
-            held = held_item = menu = jump = other = None
-            deposit_to = False
+            held = held_item = None
             if holding and pick != 0xFF:
                 if pick_box == 0xFF:
                     src = ram4.party_mon(party, pick)
@@ -1360,62 +1514,8 @@ class Gen5Reader(BlindReader):
                     held = src
             q = self.question(raw)
             title = places.index((84, 16)) if (84, 16) in places else None
-            if places[0] == (24, 36) and title is not None:   # the box, with a side menu or a team panel
-                x = places[index][0] if index < 48 else 0
-                if index < 30:
-                    cursor = {"index": index, "place": "box", "slot": index}
-                elif index == title:
-                    cursor = {"index": index, "place": "title"}
-                elif x in (192, 232):   # (the team beside the box: MOVE, MOVE ITEMS)
-                    team = sorted((k for k in range(48) if places[k][0] in (192, 232) and places[k][1]),
-                                  key=lambda k: (places[k][1] // 32, places[k][0]))
-                    cursor = {"index": index, "place": "party", "party_slot": team.index(index)}
-                elif x == 212:   # a Pokémon's side menu, its buttons top to bottom
-                    cursor = {"index": index, "place": "menu"}
-                    order = sorted((k for k in range(31, 48) if places[k][0] == 212 and places[k][1]),
-                                   key=lambda k: places[k][1])
-                    ids = self.SIDE_MENUS.get(mode, ())
-                    if mode == "items" and len(order) == 2:
-                        ids = (93, 80)   # (no item held by that Pokémon: GIVE, CANCEL)
-                    opts = ([word(k) for k in ids] if len(ids) == len(order) else
-                            [f"bouton {k + 1}" for k in range(len(order))])
-                    menu = {"kind": "mon", "options": opts, "cursor": order.index(index)}
-                else:
-                    cursor = {"index": index, "place": "button",
-                              "name": word(69) if places[index] == (44, 168) else f"place {index}"}
-            elif all(places[k][0] in (40, 80) for k in range(6)):   # the team's panel (DEPOSIT), its side menu
-                order = sorted((k for k in range(6, 20) if places[k][0] == 212 and places[k][1]),
-                               key=lambda k: places[k][1])
-                if index < 6:
-                    cursor = {"index": index, "place": "party", "party_slot": index}
-                elif index in order:
-                    cursor = {"index": index, "place": "menu"}
-                    ids = self.SIDE_MENUS.get(mode, ())
-                    opts = ([word(k) for k in ids] if len(ids) == len(order) else
-                            [f"bouton {k + 1}" for k in range(len(order))])
-                    menu = {"kind": "mon", "options": opts, "cursor": order.index(index)}
-                else:
-                    cursor = {"index": index, "place": "button",
-                              "name": word(69) if places[index] == (44, 168) else f"place {index}"}
-            elif places[0] == (84, 16) and places[1] == (0, 0):   # DEPOSIT: the box to put it in (the title)
-                cursor = {"index": index, "place": "menu"}
-                jump = shown
-                deposit_to = True
-            elif places[0] == (0, 0) and places[1][0] == 212:   # the box list
-                cursor = {"index": index, "place": "menu"}
-                jump = index - 1 + first
-            elif places[:4] == [(212, 60), (212, 84), (212, 108), (212, 132)]:   # the box's menu
-                cursor = {"index": index, "place": "menu"}
-                menu = {"kind": "box", "options": [word(k) for k in (31, 32, 33, 34)], "cursor": index}
-            elif places[0] == (212, 12) and places[5] == (212, 132):   # wallpapers: categories, then their list
-                cursor = {"index": index, "place": "menu"}
-                cat = raw[at + 0x18 + self.WALLPAPER_AT[family]]
-                ids = (35, 36, 37, 38, 34) if not cat else tuple(range(41 + 4 * (cat - 1), 45 + 4 * (cat - 1))) + (34,)
-                menu = {"kind": "wallpapers" if cat else "wallpaper", "options": [word(k) for k in ids],
-                        "cursor": index - 1}
-            else:
-                cursor = {"index": index, "place": "other"}
-                other = "un autre écran du système de stockage (nom, marques, résumé...) ou une transition : B revient"
+            cursor, menu, jump, other, deposit_to = self.storage_view(raw, at, family, places, index, title, mode, word,
+                                                                      first, shown)
             if q:
                 menu = {"kind": "question", "options": q[1], "cursor": q[0]}
             out, text = ram4.touch_storage(boxes, shown, mode, cursor, party, menu, held, held_item, jump, other,
@@ -1425,6 +1525,99 @@ class Gen5Reader(BlindReader):
             return out
         except Exception:  # noqa: BLE001  (memory being rewritten: next look)
             return None
+
+    def box_tag_find(self, mem):
+        """storage_screen's search of the box application's heap block (its tag BOX_TAG), in the whole memory: not at
+        every look (once in half a second). Sets box_tag_at; None when not found."""
+        self.box_tag_at = None
+        if time.time() - getattr(self, "box_looked", 0.0) < 0.5:   # (the whole memory: not at every look)
+            return None
+        self.box_looked = time.time()
+        found = self.tagged(mem.tobytes(), self.BOX_TAG)
+        if not found:
+            return None
+        self.box_tag_at = at = found[0] - 0x18
+        return at
+
+    def storage_mode_of(self, step, family, at):
+        """The storage screen's mode: by its step (STORAGE_STEPS), else the one remembered for this screen (at: its
+        block) while no state is loaded, else the PC menu's choice just made; None when not known (the Battle Box
+        too: not one of the four modes)."""
+        mode = None
+        for first_step, m in self.STORAGE_STEPS[family]:
+            if step >= first_step:
+                mode = m
+        loads = ram4.load_count(self.emu)
+        known = getattr(self, "storage_mode", (None, None, None))
+        if mode:
+            self.storage_mode = (at, mode, loads)
+        elif known[0] == at and known[2] == loads:   # (the same screen: no state loaded since)
+            mode = known[1]
+        elif getattr(self, "pc_choice", (None, None))[1] == loads:   # (just opened: the PC menu's choice)
+            mode = self.pc_choice[0]
+        return None if mode == "battle" else mode
+
+    def storage_view(self, raw, at, family, places, index, title, mode, word, first, shown):
+        """storage_screen's screen, told by the cursor's table of places: (cursor, menu, jump, other, deposit_to) for
+        ram4.touch_storage (deposit_to: jump is the box a deposit goes to). title: the box title's place (None:
+        not shown); word(k): a box text; first: the box list's first line."""
+        if places[0] == (24, 36) and title is not None:   # the box, with a side menu or a team panel
+            cursor, menu = self.storage_box_cursor(places, index, title, mode, word)
+            return cursor, menu, None, None, False
+        if all(places[k][0] in (40, 80) for k in range(6)):   # the team's panel (DEPOSIT), its side menu
+            cursor, menu = self.storage_panel_cursor(places, index, mode, word)
+            return cursor, menu, None, None, False
+        if places[0] == (84, 16) and places[1] == (0, 0):   # DEPOSIT: the box to put it in (the title)
+            return {"index": index, "place": "menu"}, None, shown, None, True
+        if places[0] == (0, 0) and places[1][0] == 212:   # the box list
+            return {"index": index, "place": "menu"}, None, index - 1 + first, None, False
+        if places[:4] == [(212, 60), (212, 84), (212, 108), (212, 132)]:   # the box's menu
+            return ({"index": index, "place": "menu"},
+                    {"kind": "box", "options": [word(k) for k in (31, 32, 33, 34)], "cursor": index}, None, None, False)
+        if places[0] == (212, 12) and places[5] == (212, 132):   # wallpapers: categories, then their list
+            cat = raw[at + 0x18 + self.WALLPAPER_AT[family]]
+            ids = (35, 36, 37, 38, 34) if not cat else tuple(range(41 + 4 * (cat - 1), 45 + 4 * (cat - 1))) + (34,)
+            return ({"index": index, "place": "menu"},
+                    {"kind": "wallpapers" if cat else "wallpaper", "options": [word(k) for k in ids], "cursor": index - 1},
+                    None, None, False)
+        return ({"index": index, "place": "other"}, None, None,
+                "un autre écran du système de stockage (nom, marques, résumé...) ou une transition : B revient", False)
+
+    def storage_box_cursor(self, places, index, title, mode, word):
+        """storage_view on the box: (cursor, menu) on a slot, the title, the team beside the box (MOVE, MOVE ITEMS),
+        a Pokémon's side menu (its buttons top to bottom), a button."""
+        x = places[index][0] if index < 48 else 0
+        if index < 30:
+            return {"index": index, "place": "box", "slot": index}, None
+        if index == title:
+            return {"index": index, "place": "title"}, None
+        if x in (192, 232):   # (the team beside the box: MOVE, MOVE ITEMS)
+            team = sorted((k for k in range(48) if places[k][0] in (192, 232) and places[k][1]),
+                          key=lambda k: (places[k][1] // 32, places[k][0]))
+            return {"index": index, "place": "party", "party_slot": team.index(index)}, None
+        if x == 212:   # a Pokémon's side menu, its buttons top to bottom
+            order = sorted((k for k in range(31, 48) if places[k][0] == 212 and places[k][1]),
+                           key=lambda k: places[k][1])
+            ids = self.SIDE_MENUS.get(mode, ())
+            if mode == "items" and len(order) == 2:
+                ids = (93, 80)   # (no item held by that Pokémon: GIVE, CANCEL)
+            opts = ([word(k) for k in ids] if len(ids) == len(order) else
+                    [f"bouton {k + 1}" for k in range(len(order))])
+            return {"index": index, "place": "menu"}, {"kind": "mon", "options": opts, "cursor": order.index(index)}
+        return {"index": index, "place": "button", "name": word(69) if places[index] == (44, 168) else f"place {index}"}, None
+
+    def storage_panel_cursor(self, places, index, mode, word):
+        """storage_view on the team's panel (DEPOSIT): (cursor, menu) on the team, its side menu, a button."""
+        order = sorted((k for k in range(6, 20) if places[k][0] == 212 and places[k][1]),
+                       key=lambda k: places[k][1])
+        if index < 6:
+            return {"index": index, "place": "party", "party_slot": index}, None
+        if index in order:
+            ids = self.SIDE_MENUS.get(mode, ())
+            opts = ([word(k) for k in ids] if len(ids) == len(order) else
+                    [f"bouton {k + 1}" for k in range(len(order))])
+            return {"index": index, "place": "menu"}, {"kind": "mon", "options": opts, "cursor": order.index(index)}
+        return {"index": index, "place": "button", "name": word(69) if places[index] == (44, 168) else f"place {index}"}, None
 
     # The storage system's first menu: a list menu (heap tag "bmp_menulist.c": +0 its entries (strbuf*, u32 id),
     # their count (u16) +0xC in Black 2 / White 2, +0x10 in Black / White, +0x40 scroll + +0x42 row (u16)); the PC's
@@ -1442,16 +1635,17 @@ class Gen5Reader(BlindReader):
                 if not (0 <= lst < RAM_LEN - 8 * 8 and 4 <= n <= 8):
                     continue
                 ids = [u32(lst + 8 * k + 4) for k in range(n)]
-                if ids[0] in (0xE, 0xF) and ids[1:3] == [ids[0] + 1, ids[0] + 2] and ids[-1] == ids[0] + 4:
-                    labels = []
-                    for k in range(n):
-                        s = u32(lst + 8 * k) - RAM0
-                        size = int.from_bytes(raw[s + 2:s + 4], "little") if 0 <= s < RAM_LEN - 8 else 0
-                        text = raw[s + 8:s + 8 + 2 * size].decode("utf-16-le", "replace") if size < 64 else ""
-                        labels.append(text.split("￿")[0].strip())
-                    k = int.from_bytes(raw[data + 0x40:data + 0x42], "little") + \
-                        int.from_bytes(raw[data + 0x42:data + 0x44], "little")
-                    return (k if k < n else None), labels
+                if not (ids[0] in (0xE, 0xF) and ids[1:3] == [ids[0] + 1, ids[0] + 2] and ids[-1] == ids[0] + 4):
+                    continue
+                labels = []
+                for k in range(n):
+                    s = u32(lst + 8 * k) - RAM0
+                    size = int.from_bytes(raw[s + 2:s + 4], "little") if 0 <= s < RAM_LEN - 8 else 0
+                    text = raw[s + 8:s + 8 + 2 * size].decode("utf-16-le", "replace") if size < 64 else ""
+                    labels.append(text.split("￿")[0].strip())
+                k = int.from_bytes(raw[data + 0x40:data + 0x42], "little") + \
+                    int.from_bytes(raw[data + 0x42:data + 0x44], "little")
+                return (k if k < n else None), labels
         return None
 
     def with_shown(self, result):
@@ -1465,8 +1659,8 @@ class Gen5Reader(BlindReader):
                     or mem[cur - 0x18:cur - 0x18 + len(self.CURSOR_TAG)].tobytes() != self.CURSOR_TAG
                     or mem[cur - 0x2C:cur - 0x2A].tobytes() != b"DU"):
                 return result
-            param = int.from_bytes(mem[cur + 0x1C:cur + 0x20].tobytes(), "little") - RAM0 - 0xC
-            shown = int(mem[param + 0x20]) if 0 <= param < RAM_LEN - 0x40 else 0xFF
+            param = CURSOR5.get(mem, "box_args", cur) - RAM0 - BOX_ARGS5_POINTED
+            shown = BOX_ARGS5.get(mem, "box_shown", param) if 0 <= param < RAM_LEN - 0x40 else 0xFF
             return {**result, "current": shown} if shown < len(result["boxes"]) else result
         except Exception:  # noqa: BLE001
             return result
@@ -1487,64 +1681,62 @@ class Gen5Reader(BlindReader):
                 place = self.place(zone)
                 st.update(blind=False, map=f"{place}, carte {zone}" if place else f"carte {zone}", map_id=zone, x=p[2], y=p[3],
                           facing=self.facing(), grid=self.grid())
-                # on a tile of two levels: above or below (the walkways of Route 7 are 2 tiles up; a step off one's
-                # side drops to the ground, like a ledge)
-                if (self.last_grid or {}).get((p[2], p[3])) == "=":
-                    h = self.height()
-                    if h is not None:
-                        st["map"] += " (sur la passerelle)" if h >= 1.5 else " (sous la passerelle)" if h < 0.5 else " (sur la rampe)"
+                self.walkway_note(st, p)
                 cg = self.cgear()
                 if cg and not self.busy():   # (not in the X menu, a dialogue: the touch screen is theirs)
                     st["map"] += f" (écran du bas : C-Gear {'allumé' if cg == 'on' else 'éteint'})"
             st["screen"] = [line for s in self.said for line in s.split("\n") if line.strip()][-8:] or None
             box = self.cgear_box(self.emu.frame()) if p else None
-            if box:
-                st["menu"] = self.cgear_ask() if box == "question" else \
-                    "le C-Gear affiche un message sur l'écran du bas (./g text, ou touch 128 30, pour le passer)"
-            elif self.choices and st["screen"]:
-                st["menu"] = "choix à l'écran : " + " / ".join(self.choices)
-            elif p and self.busy():
-                st["menu"] = "un dialogue est en cours (./g text pour avancer)"
+            self.scene_menu(st, p, box)
         except Exception:  # noqa: BLE001
             pass
-        mem, block = self.ram(), self.party_at - 8
-        name = ""
-        for w in np.frombuffer(mem[block + 0x604:block + 0x614].tobytes(), "<u2").tolist():
-            if w == 0xFFFF:
-                break
-            name += chr(w) if 0x20 <= w < 0xE000 else "?"
-        money = int.from_bytes(mem[block + self.misc:block + self.misc + 4].tobytes(), "little")
+        mem, s, sv = self.ram(), self.save_at(), self.save5
+        name = text5(sv.get(mem, "trainer_name", s))
+        money = sv.get(mem, "money", s)
         if name and "?" not in name and money <= 9999999:
             st["player"], st["money"] = name, money
-            st["badges"] = [str(k + 1) for k in range(8) if int(mem[block + self.misc + 4]) >> k & 1]
-            at = block + self.dex
-            if int.from_bytes(mem[at:at + 4].tobytes(), "little") == 0xBEEFCAFE:
-                st["dex_owned"] = int(np.unpackbits(np.frombuffer(mem[at + 8:at + 8 + 0x54].tobytes(), np.uint8)).sum())
+            st["badges"] = [str(k + 1) for k in range(8) if sv.get(mem, "badges", s) >> k & 1]
+            if sv.get(mem, "dex_magic", s) == DEX_MAGIC:
+                st["dex_owned"] = int(np.unpackbits(np.frombuffer(sv.get(mem, "dex_caught", s), np.uint8)).sum())
         try:
             st["bag"] = [it for _, items in self.pockets(moves=True) for it in items]
             mine, foes = self.battle()
         except Exception:  # noqa: BLE001
             mine, foes = {}, []
+        # (by place in the team first: two team members can share a personality)
+        ids, pp_ids = (getattr(self, "mine_ids", {}), getattr(self, "fight_pp_ids", {})) if mine else ({}, {})
         for m in st["party"]:
             pid = int(m["uid"], 16)
-            if pid in mine:
+            got = ids.get(m["slot"])
+            if got and got[0] == pid:
+                m["hp"] = got[1]
+            elif pid in mine:
                 m["hp"] = mine[pid]
-            now = {mid: (pp, top) for mid, pp, top in getattr(self, "fight_pp", {}).get(pid, [])}
+            got = pp_ids.get(m["slot"])
+            now = {mid: (pp, top) for mid, pp, top in (got[1] if got and got[0] == pid else
+                                                       getattr(self, "fight_pp", {}).get(pid, []))}
             for move, mid in zip(m["moves"], [i for i in m.get("move_ids", []) if i]):
                 if mid in now:
                     move["pp"], move["max_pp"] = now[mid]
         if foes:
-            # wild or a trainer's: a wild Pokémon carries the player's own trainer number (0x614 after the team's
-            # block, the same as the team's first Pokémon caught by the player)
-            mine = int.from_bytes(mem[block + 0x614:block + 0x618].tobytes(), "little") if self.held(self.party_at) else None
+            # wild or a trainer's: a wild Pokémon carries the player's own trainer number (SAVE5 "trainer_id", the
+            # same as the team's first Pokémon caught by the player)
+            mine = sv.get(mem, "trainer_id", s) if self.held(self.party_at) else None
             ot = foes[0].get("ot")
             self.battle_kind = 1 if mine is None or ot is None or ot == mine else 2
             foes = [{k: v for k, v in f.items() if k != "ot"} for f in foes]
-            st.update(battle=self.battle_kind, enemies=foes, enemy=foes[0],
+            st.update(battle=self.battle_kind, enemies=foes,
+                      enemy=next((f for f in foes if f["hp"]), foes[0]),   # (a double battle: the first one still up)
                       menu="combat en cours (./g fight 1..4, ./g run, ou le stylet)" if self.battle_kind == 1 else
                       "combat de dresseur en cours (./g fight 1..4, ou le stylet ; ni fuite ni capture)")
             if self.battle_kind == 2 and getattr(self, "foe_balls", None):
                 st["foe_party"] = list(self.foe_balls)
+            try:
+                team = self.team_screen(None, st["party"])
+            except Exception:  # noqa: BLE001  (memory being rewritten: next look)
+                team = None
+            if team:
+                st["menu"] = team
         storage = None if foes else self.storage_screen()   # (the PC's storage system: no picture needed)
         if storage:
             st["menu"] = storage["text"]
@@ -1566,13 +1758,36 @@ class Gen5Reader(BlindReader):
                 self.choices = labels
         return st
 
+    def walkway_note(self, st, p):
+        """read_state's word on a tile of two levels (p: the player): above or below (the walkways of Route 7 are
+        2 tiles up; a step off one's side drops to the ground, like a ledge), added to st["map"]."""
+        if (self.last_grid or {}).get((p[2], p[3])) != "=":
+            return
+        h = self.height()
+        if h is not None:
+            st["map"] += " (sur la passerelle)" if h >= 1.5 else " (sous la passerelle)" if h < 0.5 else " (sur la rampe)"
+
+    def scene_menu(self, st, p, box):
+        """read_state's `menu:` from the screen, the first that holds: the C-Gear's message or question (box:
+        cgear_box), choices on screen, a dialogue (st["menu"] left alone when none). p: the player (None off the
+        map)."""
+        if box:
+            st["menu"] = self.cgear_ask() if box == "question" else \
+                "le C-Gear affiche un message sur l'écran du bas (./g text, ou touch 128 30, pour le passer)"
+            return
+        if self.choices and st["screen"]:
+            st["menu"] = "choix à l'écran : " + " / ".join(self.choices)
+            return
+        if p and self.busy():
+            st["menu"] = "un dialogue est en cours (./g text pour avancer)"
+
 
 _dex = {}
 
 
 def dex_entries(name):
     """The Pokédex's page of each species (pokedex.py's `dex_entries`): Black, White, Black 2, White 2, from the text
-    archive and the base stats (height u16 +0x24 in decimetres, weight u16 +0x26 in hectograms, types +6 / +7; see
+    archive and the base stats (ds_layouts.PERSONAL[5]: height in decimetres, weight in hectograms, types; see
     ram4.dex_pages); None when not readable."""
     if name not in _dex:
         import balls
@@ -1586,9 +1801,14 @@ def dex_entries(name):
             finally:
                 rom.f.close()
             base = ram4.personal_files(name)
-            if data and len(base) > 649 and struct.unpack_from("<HH", base[1], 0x24) == (7, 69):
-                sizes = [struct.unpack_from("<HH", f, 0x24) if len(f) >= 0x28 else (0, 0) for f in base]
-                types = [[balls.TYPES5[t] for t in dict.fromkeys(f[6:8]) if t < len(balls.TYPES5)]
+            lay = PERSONAL[5]
+            end = lay.offset("weight") + 2
+
+            def size(f):
+                return lay.get(f, "height"), lay.get(f, "weight")
+            if data and len(base) > 649 and size(base[1]) == (7, 69):
+                sizes = [size(f) if len(f) >= end else (0, 0) for f in base]
+                types = [[balls.TYPES5[t] for t in dict.fromkeys(lay.get(f, "types")) if t < len(balls.TYPES5)]
                          if len(f) > 8 else [] for f in base]
                 got = ram4.dex_pages(name, rom4.narc(data), rom5.strings, 649, sizes, types)
         except Exception:  # noqa: BLE001  (a ROM not understood: no pages, never an error for the book)

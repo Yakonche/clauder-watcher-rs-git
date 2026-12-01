@@ -94,15 +94,15 @@ def lz77(bus, addr):
         for bit in range(7, -1, -1):
             if len(out) >= size or i >= len(src):
                 break
-            if flags >> bit & 1:
-                n = (src[i] >> 4) + 3
-                back = ((src[i] & 0xF) << 8 | src[i + 1]) + 1
-                i += 2
-                for _ in range(n):
-                    out.append(out[-back])
-            else:
+            if not flags >> bit & 1:
                 out.append(src[i])
                 i += 1
+                continue
+            n = (src[i] >> 4) + 3
+            back = ((src[i] & 0xF) << 8 | src[i + 1]) + 1
+            i += 2
+            for _ in range(n):
+                out.append(out[-back])
     return bytes(out[:size])
 
 

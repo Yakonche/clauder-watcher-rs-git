@@ -160,21 +160,11 @@ fn tab(ui: &mut egui::Ui, g: &Value, lang: &str, st: &mut BoxState, icon: IconOf
         ui.with_layout(egui::Layout::right_to_left(Align::Center), |ui| {
             ui.add_space(10.0);
             let label = format!("{} {}/{n}", word(lang, "boîte", "box"), shown + 1);
-            egui::ComboBox::from_id_salt("box-pick").selected_text(RichText::new(label).font(small.clone()).color(col::GREY)).show_ui(ui, |ui| {
-                for k in 0..n {
-                    let here = if k == current { word(lang, "  ← le jeu", "  ← game") } else { "" };
-                    let text = format!("{:>2}  {}  ({}){here}", k + 1, boxes[k]["name"].as_str().unwrap_or("?"), count(k));
-                    if ui.selectable_label(k == shown, RichText::new(text).font(small.clone())).clicked() {
-                        go = Some(k);
-                    }
-                }
-            });
-            if shown != current {
-                let back = word(lang, "← boîte du jeu", "← game's box");
-                let tip = word(lang, "revenir à la boîte actuelle du jeu", "back to the game's current box");
-                if ui.add(egui::Button::new(RichText::new(back).font(small.clone()).color(col::GREY)).frame(false)).on_hover_text(tip).clicked() {
-                    go = Some(current);
-                }
+            if let Some(k) = box_pick(ui, label, boxes, (shown, current), lang, &count) {
+                go = Some(k);
+            }
+            if shown != current && back_button(ui, lang) {
+                go = Some(current);
             }
         });
     });
@@ -193,97 +183,11 @@ fn tab(ui: &mut egui::Ui, g: &Value, lang: &str, st: &mut BoxState, icon: IconOf
     let width = ui.available_width() - 12.0;
     let ppp = ui.ctx().pixels_per_point();
     let mut hover: Option<(&Value, egui::Pos2)> = None;
-    let tiny = mono(SIDE - 3.0);
+    let places = Places { mons, capacity, lang, width, ppp, test_hover: st.test_hover };
     if grid > 1 {
-        // the game's grid: 6 columns, tiles as wide as the panel lets them
-        let gap = 4.0;
-        let tile_w = ((width - gap * (grid - 1) as f32) / grid as f32).floor();
-        let num_h = fonts::px(SIDE - 3.0) + 2.0;
-        let icon_h = (tile_w * 0.62).clamp(30.0, 56.0);
-        let tile_h = 4.0 + icon_h + num_h + 3.0;
-        let rows = capacity.div_ceil(grid);
-        egui::ScrollArea::vertical().id_salt("box-grid").auto_shrink([false, false]).show_rows(ui, tile_h + gap, rows, |ui, range| {
-            for r in range {
-                let (row, _) = ui.allocate_exact_size(vec2(width, tile_h + gap), Sense::hover());
-                for c in 0..grid {
-                    let i = r * grid + c;
-                    if i >= capacity {
-                        break;
-                    }
-                    let m = mons.get(i).filter(|m| !m.is_null());
-                    let rect = Rect::from_min_size(pos2(row.left() + c as f32 * (tile_w + gap), row.top()), vec2(tile_w, tile_h));
-                    let on = m.is_some() && ui.rect_contains_pointer(rect);
-                    let pt = ui.painter();
-                    let fill = if on {
-                        HOVER
-                    } else if m.is_some() {
-                        TILE
-                    } else {
-                        TILE_EMPTY
-                    };
-                    pt.rect(rect, 6.0, fill, Stroke::new(1.0, if on { col::GREY } else { LINE }), StrokeKind::Inside);
-                    let Some(m) = m else { continue };
-                    let slot = Rect::from_min_size(rect.min + vec2(2.0, 4.0), vec2(tile_w - 4.0, icon_h));
-                    mon_icon(pt, slot, m, icon, ppp);
-                    // the held item, small in the tile's bottom right corner (as the games' boxes mark it; beside
-                    // the level, off the Pokémon's picture)
-                    item_mark(pt, rect.right_bottom() - vec2(11.0, 11.0), 10.0, m, icon, ppp);
-                    pt.text(pos2(rect.center().x, rect.bottom() - 3.0), Align2::CENTER_BOTTOM, level(m, lang), tiny.clone(), col::LIGHT);
-                    if m["shiny"].as_bool() == Some(true) {
-                        sparkle(pt, pos2(rect.left() + 9.0, rect.top() + 9.0), 5.0);
-                    }
-                    if on || (st.test_hover && hover.is_none()) {
-                        let at = if on { ui.ctx().pointer_latest_pos().unwrap_or(rect.center()) } else { rect.center() };
-                        hover = Some((m, at));
-                    }
-                }
-            }
-        });
+        places.grid_view(ui, grid, &mut hover, icon);
     } else {
-        // Gen 1 / 2: a list, its Pokémon at the first places (as the PC's list shows them)
-        let row_h = (fonts::px(SIDE) + 12.0).max(28.0);
-        let num_w = ui.fonts(|f| f.layout_no_wrap("00".into(), small.clone(), Color32::WHITE).size().x);
-        let used = mons.iter().filter(|m| !m.is_null()).count();
-        egui::ScrollArea::vertical().id_salt("box-list").auto_shrink([false, false]).show_rows(ui, row_h, capacity, |ui, range| {
-            for i in range {
-                let m = mons.get(i).filter(|m| !m.is_null());
-                let (rect, resp) = ui.allocate_exact_size(vec2(width, row_h), Sense::hover());
-                let pt = ui.painter();
-                if resp.hovered() && m.is_some() {
-                    pt.rect_filled(rect, 5.0, HOVER);
-                } else if i % 2 == 1 {
-                    pt.rect_filled(rect, 5.0, STRIPE);
-                }
-                let y = rect.center().y;
-                pt.text(pos2(rect.left() + 8.0, y), Align2::LEFT_CENTER, format!("{:02}", i + 1), small.clone(), if m.is_some() { col::GREY } else { col::TIME });
-                let Some(m) = m else {
-                    if i == used {
-                        pt.text(pos2(rect.left() + 20.0 + num_w, y), Align2::LEFT_CENTER, word(lang, "— libre —", "— free —"), small.clone(), col::TIME);
-                    }
-                    continue;
-                };
-                let side = row_h - 4.0;
-                let slot = Rect::from_min_size(pos2(rect.left() + 16.0 + num_w, rect.top() + 2.0), vec2(side * 1.2, side));
-                mon_icon(pt, slot, m, icon, ppp);
-                let g = pt.text(pos2(slot.right() + 10.0, y), Align2::LEFT_CENTER, name(m, lang), font.clone(), col::LIGHT);
-                let mut x = g.right() + 10.0;
-                let nick = m["nick"].as_str().unwrap_or("");
-                if !nick.is_empty() && !nick.eq_ignore_ascii_case(m["species"].as_str().unwrap_or("")) {
-                    let g = pt.text(pos2(x, y), Align2::LEFT_CENTER, format!("« {nick} »"), small.clone(), col::GREY);
-                    x = g.right() + 10.0;
-                }
-                if item_mark(pt, pos2(x + 8.0, y), 8.0, m, icon, ppp) {
-                    x += 22.0;
-                }
-                if m["shiny"].as_bool() == Some(true) {
-                    sparkle(pt, pos2(x + 5.0, y), 5.0);
-                }
-                pt.text(pos2(rect.right() - 8.0, y), Align2::RIGHT_CENTER, level(m, lang), small.clone(), col::LIGHT);
-                if resp.hovered() || (st.test_hover && hover.is_none()) {
-                    hover = Some((m, ui.ctx().pointer_latest_pos().filter(|_| resp.hovered()).unwrap_or(rect.center())));
-                }
-            }
-        });
+        places.list_view(ui, &mut hover, icon);
     }
     if let Some((m, at)) = hover {
         // a Pokémon: its whole team card, unfolded (what the engine read of it: stats, moves, ability...); an egg,
@@ -292,6 +196,162 @@ fn tab(ui: &mut egui::Ui, g: &Value, lang: &str, st: &mut BoxState, icon: IconOf
             crate::cards::bubble(ui.ctx(), at, m, lang, icon);
         } else {
             bubble(ui.ctx(), at, m, lang);
+        }
+    }
+}
+
+/// The box picker (`label`: the box shown), each box with its count and the game's one marked; returns the box
+/// clicked. `(shown, current)`: the box shown, the game's box.
+fn box_pick(ui: &mut egui::Ui, label: String, boxes: &[Value], (shown, current): (usize, usize), lang: &str, count: &dyn Fn(usize) -> usize) -> Option<usize> {
+    let small = mono(SIDE - 2.0);
+    let mut go = None;
+    egui::ComboBox::from_id_salt("box-pick").selected_text(RichText::new(label).font(small.clone()).color(col::GREY)).show_ui(ui, |ui| {
+        for k in 0..boxes.len() {
+            let here = if k == current { word(lang, "  ← le jeu", "  ← game") } else { "" };
+            let text = format!("{:>2}  {}  ({}){here}", k + 1, boxes[k]["name"].as_str().unwrap_or("?"), count(k));
+            if ui.selectable_label(k == shown, RichText::new(text).font(small.clone())).clicked() {
+                go = Some(k);
+            }
+        }
+    });
+    go
+}
+
+/// The way back to the game's box (shown while another box is); true when clicked.
+fn back_button(ui: &mut egui::Ui, lang: &str) -> bool {
+    let back = word(lang, "← boîte du jeu", "← game's box");
+    let tip = word(lang, "revenir à la boîte actuelle du jeu", "back to the game's current box");
+    ui.add(egui::Button::new(RichText::new(back).font(mono(SIDE - 2.0)).color(col::GREY)).frame(false)).on_hover_text(tip).clicked()
+}
+
+/// The box shown, as the grid's tiles and the list's lines draw it: its places (null: free), how many it has, the
+/// panel's language and width; `test_hover` (test): the first Pokémon's bubble, as if the mouse were on it.
+struct Places<'a> {
+    mons: &'a [Value],
+    capacity: usize,
+    lang: &'a str,
+    width: f32,
+    ppp: f32,
+    test_hover: bool,
+}
+
+/// The grid's measures: its columns, a tile's width and height, the gap between tiles, a tile's icon height.
+struct Tiles {
+    grid: usize,
+    tile_w: f32,
+    tile_h: f32,
+    gap: f32,
+    icon_h: f32,
+}
+
+impl<'a> Places<'a> {
+    /// The game's grid: 6 columns, tiles as wide as the panel lets them; `hover`: the Pokémon under the mouse and
+    /// where its bubble goes.
+    fn grid_view(&self, ui: &mut egui::Ui, grid: usize, hover: &mut Option<(&'a Value, egui::Pos2)>, icon: IconOf) {
+        let gap = 4.0;
+        let tile_w = ((self.width - gap * (grid - 1) as f32) / grid as f32).floor();
+        let num_h = fonts::px(SIDE - 3.0) + 2.0;
+        let icon_h = (tile_w * 0.62).clamp(30.0, 56.0);
+        let tile_h = 4.0 + icon_h + num_h + 3.0;
+        let rows = self.capacity.div_ceil(grid);
+        let tiles = Tiles { grid, tile_w, tile_h, gap, icon_h };
+        egui::ScrollArea::vertical().id_salt("box-grid").auto_shrink([false, false]).show_rows(ui, tile_h + gap, rows, |ui, range| {
+            for r in range {
+                let (row, _) = ui.allocate_exact_size(vec2(self.width, tile_h + gap), Sense::hover());
+                self.grid_row(ui, row, r, &tiles, hover, icon);
+            }
+        });
+    }
+
+    /// Row `r` of the grid's tiles in `row`: each place's icon, held item, level and shiny mark.
+    fn grid_row(&self, ui: &mut egui::Ui, row: Rect, r: usize, t: &Tiles, hover: &mut Option<(&'a Value, egui::Pos2)>, icon: IconOf) {
+        let tiny = mono(SIDE - 3.0);
+        for c in 0..t.grid {
+            let i = r * t.grid + c;
+            if i >= self.capacity {
+                break;
+            }
+            let m = self.mons.get(i).filter(|m| !m.is_null());
+            let rect = Rect::from_min_size(pos2(row.left() + c as f32 * (t.tile_w + t.gap), row.top()), vec2(t.tile_w, t.tile_h));
+            let on = m.is_some() && ui.rect_contains_pointer(rect);
+            let pt = ui.painter();
+            let fill = if on {
+                HOVER
+            } else if m.is_some() {
+                TILE
+            } else {
+                TILE_EMPTY
+            };
+            pt.rect(rect, 6.0, fill, Stroke::new(1.0, if on { col::GREY } else { LINE }), StrokeKind::Inside);
+            let Some(m) = m else { continue };
+            let slot = Rect::from_min_size(rect.min + vec2(2.0, 4.0), vec2(t.tile_w - 4.0, t.icon_h));
+            mon_icon(pt, slot, m, icon, self.ppp);
+            // the held item, small in the tile's bottom right corner (as the games' boxes mark it; beside
+            // the level, off the Pokémon's picture)
+            item_mark(pt, rect.right_bottom() - vec2(11.0, 11.0), 10.0, m, icon, self.ppp);
+            pt.text(pos2(rect.center().x, rect.bottom() - 3.0), Align2::CENTER_BOTTOM, level(m, self.lang), tiny.clone(), col::LIGHT);
+            if m["shiny"].as_bool() == Some(true) {
+                sparkle(pt, pos2(rect.left() + 9.0, rect.top() + 9.0), 5.0);
+            }
+            if on || (self.test_hover && hover.is_none()) {
+                let at = if on { ui.ctx().pointer_latest_pos().unwrap_or(rect.center()) } else { rect.center() };
+                *hover = Some((m, at));
+            }
+        }
+    }
+
+    /// Gen 1 / 2: a list, its Pokémon at the first places (as the PC's list shows them); `hover` as `grid_view`'s.
+    fn list_view(&self, ui: &mut egui::Ui, hover: &mut Option<(&'a Value, egui::Pos2)>, icon: IconOf) {
+        let row_h = (fonts::px(SIDE) + 12.0).max(28.0);
+        let num_w = ui.fonts(|f| f.layout_no_wrap("00".into(), mono(SIDE - 2.0), Color32::WHITE).size().x);
+        let used = self.mons.iter().filter(|m| !m.is_null()).count();
+        egui::ScrollArea::vertical().id_salt("box-list").auto_shrink([false, false]).show_rows(ui, row_h, self.capacity, |ui, range| {
+            for i in range {
+                self.list_line(ui, i, used, (row_h, num_w), hover, icon);
+            }
+        });
+    }
+
+    /// Line `i` of the list (`used`: how many places are taken, the first free one says so): its number, icon, name,
+    /// nickname, held item, shiny mark and level. `(row_h, num_w)`: a line's height, the numbers' width.
+    fn list_line(&self, ui: &mut egui::Ui, i: usize, used: usize, (row_h, num_w): (f32, f32), hover: &mut Option<(&'a Value, egui::Pos2)>, icon: IconOf) {
+        let (font, small) = (mono(SIDE), mono(SIDE - 2.0));
+        let lang = self.lang;
+        let m = self.mons.get(i).filter(|m| !m.is_null());
+        let (rect, resp) = ui.allocate_exact_size(vec2(self.width, row_h), Sense::hover());
+        let pt = ui.painter();
+        if resp.hovered() && m.is_some() {
+            pt.rect_filled(rect, 5.0, HOVER);
+        } else if i % 2 == 1 {
+            pt.rect_filled(rect, 5.0, STRIPE);
+        }
+        let y = rect.center().y;
+        pt.text(pos2(rect.left() + 8.0, y), Align2::LEFT_CENTER, format!("{:02}", i + 1), small.clone(), if m.is_some() { col::GREY } else { col::TIME });
+        let Some(m) = m else {
+            if i == used {
+                pt.text(pos2(rect.left() + 20.0 + num_w, y), Align2::LEFT_CENTER, word(lang, "— libre —", "— free —"), small.clone(), col::TIME);
+            }
+            return;
+        };
+        let side = row_h - 4.0;
+        let slot = Rect::from_min_size(pos2(rect.left() + 16.0 + num_w, rect.top() + 2.0), vec2(side * 1.2, side));
+        mon_icon(pt, slot, m, icon, self.ppp);
+        let g = pt.text(pos2(slot.right() + 10.0, y), Align2::LEFT_CENTER, name(m, lang), font, col::LIGHT);
+        let mut x = g.right() + 10.0;
+        let nick = m["nick"].as_str().unwrap_or("");
+        if !nick.is_empty() && !nick.eq_ignore_ascii_case(m["species"].as_str().unwrap_or("")) {
+            let g = pt.text(pos2(x, y), Align2::LEFT_CENTER, format!("« {nick} »"), small.clone(), col::GREY);
+            x = g.right() + 10.0;
+        }
+        if item_mark(pt, pos2(x + 8.0, y), 8.0, m, icon, self.ppp) {
+            x += 22.0;
+        }
+        if m["shiny"].as_bool() == Some(true) {
+            sparkle(pt, pos2(x + 5.0, y), 5.0);
+        }
+        pt.text(pos2(rect.right() - 8.0, y), Align2::RIGHT_CENTER, level(m, lang), small, col::LIGHT);
+        if resp.hovered() || (self.test_hover && hover.is_none()) {
+            *hover = Some((m, ui.ctx().pointer_latest_pos().filter(|_| resp.hovered()).unwrap_or(rect.center())));
         }
     }
 }

@@ -197,25 +197,27 @@ impl Worker {
         let me = w.clone();
         // the account's models (F4): the Claude Code login may be expired at start (Claude Code renews it when the
         // agent runs, HTTP 401 until then), so tried again every 30 s until it answers
-        std::thread::spawn(move || {
-            let mut last = String::new();
-            loop {
-                match usage::models() {
-                    Ok(list) => {
-                        *me.models.lock().unwrap() = list;
-                        return;
-                    }
-                    Err(e) => {
-                        if e != last {
-                            sys::log(&format!("models list: {e} (tried again every 30 s)"));
-                            last = e;
-                        }
-                    }
-                }
-                std::thread::sleep(std::time::Duration::from_secs(30));
-            }
-        });
+        std::thread::spawn(move || me.fetch_models());
         w
+    }
+
+    /// The account's models, asked every 30 s until the list comes (background thread of `new`).
+    fn fetch_models(&self) {
+        let mut last = String::new();
+        loop {
+            let e = match usage::models() {
+                Ok(list) => {
+                    *self.models.lock().unwrap() = list;
+                    return;
+                }
+                Err(e) => e,
+            };
+            if e != last {
+                sys::log(&format!("models list: {e} (tried again every 30 s)"));
+                last = e;
+            }
+            std::thread::sleep(std::time::Duration::from_secs(30));
+        }
     }
 
     /// "Fable 5.1" for claude-fable-5-1 (from the account's list), "fable (dernier)" / "fable (latest)" for an alias.
@@ -581,49 +583,58 @@ impl Worker {
         let mut last_resume = Instant::now() - Duration::from_secs(60);
         loop {
             if !self.switching.load(Ordering::SeqCst) {
-                let replay = self.replay.lock().unwrap().clone();
-                let r = sys::ensure_server(std::process::id(), replay.as_deref()).and_then(|_| {
-                    let since = self.replay_seq.load(Ordering::SeqCst);
-                    sys::send(&json!({"op": "peek", "owner": std::process::id(), "map": true, "since": since}), Duration::from_secs(60))
-                });
-                match r {
-                    // (a replay only takes the answers of a replaying emulator, a game those of a playing one)
-                    Ok(g) if g.get("map").is_some() && g["replay"].is_object() != replay.is_some() => {}
-                    Ok(g) if g.get("map").is_some() => {
-                        if replay.is_some() {
-                            self.replay_notes(&g);
-                        }
-                        let want = self.speed();
-                        if replay.is_none() && g["speed"].as_i64().is_some_and(|s| s != want) {
-                            let _ = sys::send(&json!({"op": "speed", "n": want}), Duration::from_secs(10));
-                        }
-                        // the volume of the header's slider (a new server starts silent)
-                        let vol = self.volume();
-                        if g["volume"].as_i64().is_some_and(|v| v != vol) {
-                            if let Ok(r) = sys::send(&json!({"op": "sound", "volume": vol}), Duration::from_secs(10)) {
-                                if let Some(err) = r["sound_error"].as_str().filter(|e| !e.is_empty()) {
-                                    self.add("×", &trf!("son indisponible : {err}", "sound unavailable: {err}"), "red");
-                                }
-                            }
-                        }
-                        if replay.is_none() {
-                            self.pad_timer();
-                            let beaten = self.league_news(&g);
-                            if beaten || last_resume.elapsed() > Duration::from_secs(10) {
-                                last_resume = Instant::now();
-                                save_resume(&g);
-                            }
-                        }
-                        let mut d = self.dash.lock().unwrap();
-                        d.game = g;
-                        d.game_err.clear();
-                    }
-                    Ok(g) => self.dash.lock().unwrap().game_err = g["error"].as_str().unwrap_or("").to_string(),
-                    Err(e) => self.dash.lock().unwrap().game_err = e,
-                }
+                self.poll_once(&mut last_resume);
             }
             std::thread::sleep(Duration::from_millis(250)); // the minimap follows the player closely
         }
+    }
+
+    /// One look at the game (poll_game's loop, when no game switch is going on).
+    fn poll_once(&self, last_resume: &mut Instant) {
+        let replay = self.replay.lock().unwrap().clone();
+        let r = sys::ensure_server(std::process::id(), replay.as_deref()).and_then(|_| {
+            let since = self.replay_seq.load(Ordering::SeqCst);
+            sys::send(&json!({"op": "peek", "owner": std::process::id(), "map": true, "since": since}), Duration::from_secs(60))
+        });
+        match r {
+            // (a replay only takes the answers of a replaying emulator, a game those of a playing one)
+            Ok(g) if g.get("map").is_some() && g["replay"].is_object() != replay.is_some() => {}
+            Ok(g) if g.get("map").is_some() => self.on_peek(g, replay.is_some(), last_resume),
+            Ok(g) => self.dash.lock().unwrap().game_err = g["error"].as_str().unwrap_or("").to_string(),
+            Err(e) => self.dash.lock().unwrap().game_err = e,
+        }
+    }
+
+    /// The game's state as the emulator answered it (`replaying`: a replay is shown): speed and volume brought in
+    /// line, the controller's timer, the League, resume.json, then the dashboard.
+    fn on_peek(&self, g: Value, replaying: bool, last_resume: &mut Instant) {
+        if replaying {
+            self.replay_notes(&g);
+        }
+        let want = self.speed();
+        if !replaying && g["speed"].as_i64().is_some_and(|s| s != want) {
+            let _ = sys::send(&json!({"op": "speed", "n": want}), Duration::from_secs(10));
+        }
+        // the volume of the header's slider (a new server starts silent)
+        let vol = self.volume();
+        if g["volume"].as_i64().is_some_and(|v| v != vol) {
+            if let Ok(r) = sys::send(&json!({"op": "sound", "volume": vol}), Duration::from_secs(10)) {
+                if let Some(err) = r["sound_error"].as_str().filter(|e| !e.is_empty()) {
+                    self.add("×", &trf!("son indisponible : {err}", "sound unavailable: {err}"), "red");
+                }
+            }
+        }
+        if !replaying {
+            self.pad_timer();
+            let beaten = self.league_news(&g);
+            if beaten || last_resume.elapsed() > Duration::from_secs(10) {
+                *last_resume = Instant::now();
+                save_resume(&g);
+            }
+        }
+        let mut d = self.dash.lock().unwrap();
+        d.game = g;
+        d.game_err.clear();
     }
 
     /// The League beaten since the last look (Hall of Fame entries, read in the game's memory): said once, in
@@ -843,11 +854,7 @@ impl Worker {
             let (s, r) = std::sync::mpsc::channel::<Option<(i64, i64)>>();
             std::thread::spawn(move || {
                 for at in r {
-                    let cmd = match at {
-                        Some((x, y)) => json!({"op": "stylus", "down": true, "x": x, "y": y}),
-                        None => json!({"op": "stylus", "down": false}),
-                    };
-                    let _ = sys::send(&cmd, Duration::from_secs(3));
+                    let _ = sys::send(&stylus_cmd(at), Duration::from_secs(3));
                 }
             });
             *tx = Some(s);
@@ -1048,47 +1055,16 @@ impl Worker {
 
     fn agent_loop(self: Arc<Self>) {
         loop {
-            {
-                let (lock, cv) = &self.wake;
-                let mut woken = lock.lock().unwrap();
-                if !*woken {
-                    woken = cv.wait_timeout(woken, Duration::from_secs(1)).unwrap().0;
-                }
-                *woken = false;
-            }
-            let until = *self.quota_until.lock().unwrap();
-            if until > 0.0 {
-                if until > epoch() {
-                    let at = chrono::DateTime::from_timestamp(until as i64, 0)
-                        .map(|d| d.with_timezone(&chrono::Local).format("%H:%M").to_string())
-                        .unwrap_or_default();
-                    self.dash.lock().unwrap().note = trf!("limite d'usage : reprise à {at}", "usage limit: back at {at}");
-                    continue;
-                }
-                *self.quota_until.lock().unwrap() = 0.0;
-                self.dash.lock().unwrap().note.clear();
+            self.wait_wake();
+            if self.quota_paused() {
+                continue;
             }
             if self.switching.load(Ordering::SeqCst) || self.pad_mode() || self.replaying() || self.hold.load(Ordering::SeqCst) {
                 continue;
             }
             let order = self.orders.lock().unwrap().pop_front();
             if let Some((order, resume)) = order {
-                // a step interrupted by a new model or effort goes on in its conversation
-                let (order, cont) = match order.strip_prefix(CONTINUE) {
-                    Some(o) => (o.to_string(), resume.is_some()),
-                    None => (order, false),
-                };
-                if order.is_empty() {
-                    if cont {
-                        self.run_step("", true, resume, true); // (it was an auto step)
-                    }
-                    continue;
-                }
-                *self.running_order.lock().unwrap() = Some(order.clone());
-                self.save_orders(); // (kept while it runs: a window closed in the middle runs it again)
-                self.run_step(&order, false, resume, cont);
-                *self.running_order.lock().unwrap() = None;
-                self.save_orders();
+                self.run_order(order, resume);
             } else if self.st.lock().unwrap().flag("auto") {
                 self.run_step(AUTO_PROMPT, true, None, false);
                 // a short pause between auto steps, cut short by an order
@@ -1098,6 +1074,53 @@ impl Worker {
                 }
             }
         }
+    }
+
+    /// Waits for wake() (or a second at most), then clears it: the agent loop's beat.
+    fn wait_wake(&self) {
+        let (lock, cv) = &self.wake;
+        let mut woken = lock.lock().unwrap();
+        if !*woken {
+            woken = cv.wait_timeout(woken, Duration::from_secs(1)).unwrap().0;
+        }
+        *woken = false;
+    }
+
+    /// True while the usage limit pauses the agent (the dashboard says until when); the pause over, it is cleared.
+    fn quota_paused(&self) -> bool {
+        let until = *self.quota_until.lock().unwrap();
+        if until > 0.0 {
+            if until > epoch() {
+                let at = chrono::DateTime::from_timestamp(until as i64, 0)
+                    .map(|d| d.with_timezone(&chrono::Local).format("%H:%M").to_string())
+                    .unwrap_or_default();
+                self.dash.lock().unwrap().note = trf!("limite d'usage : reprise à {at}", "usage limit: back at {at}");
+                return true;
+            }
+            *self.quota_until.lock().unwrap() = 0.0;
+            self.dash.lock().unwrap().note.clear();
+        }
+        false
+    }
+
+    /// An order taken from the queue (`resume`: the conversation it goes on in), run as a step.
+    fn run_order(&self, order: String, resume: Option<String>) {
+        // a step interrupted by a new model or effort goes on in its conversation
+        let (order, cont) = match order.strip_prefix(CONTINUE) {
+            Some(o) => (o.to_string(), resume.is_some()),
+            None => (order, false),
+        };
+        if order.is_empty() {
+            if cont {
+                self.run_step("", true, resume, true); // (it was an auto step)
+            }
+            return;
+        }
+        *self.running_order.lock().unwrap() = Some(order.clone());
+        self.save_orders(); // (kept while it runs: a window closed in the middle runs it again)
+        self.run_step(&order, false, resume, cont);
+        *self.running_order.lock().unwrap() = None;
+        self.save_orders();
     }
 
     /// `cont`: the step goes on after a change of model or effort (`resume` is its conversation, `order` the
@@ -1269,13 +1292,9 @@ impl Worker {
             let day = chrono::Local::now().format("%Y-%m-%d").to_string();
             let d = &mut st.0["spend"][&day];
             *d = json!({"cost": d["cost"].as_f64().unwrap_or(0.0) + cost, "steps": d["steps"].as_u64().unwrap_or(0) + 1});
-            let t = &mut st.0["total"];
-            *t = json!({"cost": t["cost"].as_f64().unwrap_or(0.0) + cost, "steps": t["steps"].as_u64().unwrap_or(0) + 1,
-                        "seconds": t["seconds"].as_f64().unwrap_or(0.0) + secs});
+            add_step(&mut st.0["total"], cost, secs);
             // and the game's own (Statistiques: "total partie"; "total" above is every game's)
-            let g = &mut st.0["totals"][&game];
-            *g = json!({"cost": g["cost"].as_f64().unwrap_or(0.0) + cost, "steps": g["steps"].as_u64().unwrap_or(0) + 1,
-                        "seconds": g["seconds"].as_f64().unwrap_or(0.0) + secs});
+            add_step(&mut st.0["totals"][&game], cost, secs);
             st.save();
         }
         {
@@ -1427,19 +1446,36 @@ impl Worker {
             let inp = &item["input"];
             match item["name"].as_str().unwrap_or("") {
                 "Bash" => self.add("♦", inp["command"].as_str().unwrap_or(""), "cyan"),
-                "Read" => {
-                    let path = shown_path(inp["file_path"].as_str().unwrap_or(""));
-                    let low = path.to_lowercase();
-                    if [".webp", ".png", ".jpg", ".jpeg", ".gif"].iter().any(|e| low.ends_with(e)) {
-                        self.add("◘", &trf!("Claude {} effort {effort} analyse {path}", "Claude {} effort {effort} looks at {path}", self.model_name(model)), "mag");
-                    } else {
-                        self.add("»", &trf!("lit {path}", "reads {path}"), "blue");
-                    }
-                }
+                "Read" => self.on_read(inp, model, effort),
                 "Edit" | "MultiEdit" => self.on_edit(inp),
                 other => self.add("♦", &format!("{other} {}", inp.to_string().chars().take(200).collect::<String>()), "cyan"),
             }
         }
+    }
+
+    /// The agent reads a file: a screenshot it looks at (with the model and effort), or a text file.
+    fn on_read(&self, inp: &Value, model: &str, effort: &str) {
+        let path = shown_path(inp["file_path"].as_str().unwrap_or(""));
+        let low = path.to_lowercase();
+        if [".webp", ".png", ".jpg", ".jpeg", ".gif"].iter().any(|e| low.ends_with(e)) {
+            self.add("◘", &trf!("Claude {} effort {effort} analyse {path}", "Claude {} effort {effort} looks at {path}", self.model_name(model)), "mag");
+        } else {
+            self.add("»", &trf!("lit {path}", "reads {path}"), "blue");
+        }
+    }
+
+    /// A tool result's text (its parts' texts joined); its images go to the feed on the way.
+    fn result_text(&self, c: &Value) -> String {
+        let Some(parts) = c.as_array() else { return c.as_str().unwrap_or("").to_string() };
+        for x in parts {
+            if x["type"] != "image" {
+                continue;
+            }
+            if let Some((rgba, w, h)) = decode_image(x["source"]["data"].as_str().unwrap_or("")) {
+                self.dash.lock().unwrap().add_image(rgba, w, h);
+            }
+        }
+        parts.iter().filter_map(|x| x["text"].as_str()).collect::<Vec<_>>().join(" ")
     }
 
     fn on_tool_results(&self, ev: &Value) {
@@ -1447,19 +1483,7 @@ impl Worker {
             if item["type"] != "tool_result" {
                 continue;
             }
-            let c = &item["content"];
-            let text = if let Some(parts) = c.as_array() {
-                for x in parts {
-                    if x["type"] == "image" {
-                        if let Some((rgba, w, h)) = decode_image(x["source"]["data"].as_str().unwrap_or("")) {
-                            self.dash.lock().unwrap().add_image(rgba, w, h);
-                        }
-                    }
-                }
-                parts.iter().filter_map(|x| x["text"].as_str()).collect::<Vec<_>>().join(" ")
-            } else {
-                c.as_str().unwrap_or("").to_string()
-            };
+            let text = self.result_text(&item["content"]);
             if text.trim().is_empty() {
                 continue;
             }
@@ -1473,6 +1497,20 @@ impl Worker {
             }
         }
     }
+}
+
+/// The emulator's command for the stylus: down at that pixel, or lifted.
+fn stylus_cmd(at: Option<(i64, i64)>) -> Value {
+    match at {
+        Some((x, y)) => json!({"op": "stylus", "down": true, "x": x, "y": y}),
+        None => json!({"op": "stylus", "down": false}),
+    }
+}
+
+/// Adds a step's cost, its seconds and one step to a running total of the settings ("total", "totals").
+fn add_step(t: &mut Value, cost: f64, secs: f64) {
+    *t = json!({"cost": t["cost"].as_f64().unwrap_or(0.0) + cost, "steps": t["steps"].as_u64().unwrap_or(0) + 1,
+                "seconds": t["seconds"].as_f64().unwrap_or(0.0) + secs});
 }
 
 fn decode_image(b64: &str) -> Option<(Vec<u8>, usize, usize)> {
@@ -1594,8 +1632,11 @@ fn save_resume(g: &Value) {
         .flatten()
         .map(|m| json!([m["nick"].as_str().filter(|s| !s.is_empty()).or(m["species"].as_str()), m["level"]]))
         .collect();
-    let resume = json!({"map": g["map"], "badges": g["badges"].as_array().map(|b| b.len()).unwrap_or(0), "league": g["league"],
-                        "dex": g["dex_owned"], "player": g["player"], "party": party, "playtime": g["playtime"],
-                        "time": chrono::Local::now().format("%d/%m/%Y %H:%M").to_string()});
+    let badges = g["badges"].as_array().map(|b| b.len()).unwrap_or(0);
+    let time = chrono::Local::now().format("%d/%m/%Y %H:%M").to_string();
+    let resume = json!({
+        "map": g["map"], "badges": badges, "league": g["league"], "dex": g["dex_owned"], "player": g["player"],
+        "party": party, "playtime": g["playtime"], "time": time
+    });
     let _ = std::fs::write(sys::root().join("states").join(name).join("resume.json"), resume.to_string());
 }

@@ -37,22 +37,26 @@ def move_table(name, family):
     if name not in _tables:
         out = []
         try:
-            rom = rom4.Rom(games.rom_path(name))
-            for path in MOVE_FILES[family]:
-                files = rom4.narc(rom.file(path) or b"")
-                if family == "bw" and len(files) > 500 and len(files[33]) >= 8:
-                    out = [(f[3], TYPES5[f[0]] if f[0] < len(TYPES5) else "?",
-                            ("status", "physical", "special")[f[2]] if f[2] < 3 else "status", max(f[7] >> 4, 1))
-                           for f in files]
-                elif family != "bw" and len(files) > 400 and len(files[33]) == 16:
-                    out = [(f[3], TYPES4[f[4]] if f[4] < len(TYPES4) else "?",
-                            ("physical", "special", "status")[f[2]] if f[2] < 3 else "status", 1) for f in files]
-                if out:
-                    break
+            out = rom_moves(rom4.Rom(games.rom_path(name)), family)
         except (OSError, ValueError, IndexError, KeyError):
             out = []
         _tables[name] = out
     return _tables[name]
+
+
+def rom_moves(rom, family):
+    """move_table's reading of an open ROM: the table from the first of the family's archives that holds it (its
+    files of the right size); [] when none does."""
+    for path in MOVE_FILES[family]:
+        files = rom4.narc(rom.file(path) or b"")
+        if family == "bw" and len(files) > 500 and len(files[33]) >= 8:
+            return [(f[3], TYPES5[f[0]] if f[0] < len(TYPES5) else "?",
+                     ("status", "physical", "special")[f[2]] if f[2] < 3 else "status", max(f[7] >> 4, 1))
+                    for f in files]
+        if family != "bw" and len(files) > 400 and len(files[33]) == 16:
+            return [(f[3], TYPES4[f[4]] if f[4] < len(TYPES4) else "?",
+                     ("physical", "special", "status")[f[2]] if f[2] < 3 else "status", 1) for f in files]
+    return []
 
 
 # moves by number (the same in Gen 4 and 5)
@@ -163,21 +167,8 @@ def max_damage(gen, me, foe, mid, move, partner=None, double=False, weather=None
     # the power, its top when it varies
     if mid in TOP_POWER:
         power = TOP_POWER[mid]
-    if mid in (216, 218) and me.get("friendship") is not None:   # Return / Frustration
-        f = me["friendship"] if mid == 216 else 255 - me["friendship"]
-        power = max(f * 10 // 25, 1)
-    elif mid in (284, 323):   # Eruption / Water Spout: lower once hit, so the HP of now is the top
-        power = max(150 * me["hp"] // max(me["max_hp"], 1), 1)
-    elif mid in (67, 447) and foe.get("weight") is not None:   # Low Kick / Grass Knot (0.1 kg)
-        w = foe["weight"]
-        power = 20 if w < 100 else 40 if w < 250 else 60 if w < 500 else 80 if w < 1000 else 100 if w < 2000 else 120
-    elif mid in ROLLOUTS:
-        power = 30 * 16 * (2 if DEFENSE_CURL in known else 1)
-    elif mid == 500:          # Stored Power: 20 + 20 per stage raised
-        power = 20 + 20 * sum(max(s - 6, 0) for s in (me.get("stages_all") or me["stages"].values()))
-    elif mid == 386:          # Punishment: 60 + 20 per stage the foe raised, up to 200
-        power = min(60 + 20 * sum(max(s - 6, 0) for s in (foe.get("stages_all") or foe["stages"].values())), 200)
-    elif mid == 374 and not me.get("item"):   # Fling with nothing held fails
+    power = varied_power(mid, me, foe, power, known)
+    if power is FAILS:
         return 0
     if mid in DOUBLED_ON and DOUBLED_ON[mid] & foe_knows:
         power *= 2
@@ -188,24 +179,54 @@ def max_damage(gen, me, foe, mid, move, partner=None, double=False, weather=None
         powers = [10, 20, 30]
 
     # its type
-    if me["ability"] == NORMALIZE:
-        types = ["NORMAL"]
-    elif mid == 237 and me.get("ivs") is not None:
-        t, p = hidden_power(me["ivs"])
-        types, powers = [t], [p]
-    elif mid == 449:   # Judgment: its plate's type
-        types = [PLATES.get(me.get("item"), "NORMAL")]
-    elif mid in ANY_TYPE:
-        types = REAL
-    elif mid == WEATHER_BALL:
-        types = TYPE_OF_WEATHER
-    else:
-        types = [mtype]
+    types, powers = move_types(mid, me, mtype, powers)
     # (the foe or my partner may bring sun / rain before the move, the user itself not in the same turn)
     weather = {"sun", "rain"} if weather is None else set(weather) | {
         w for w, m in (("sun", SUNNY_DAY), ("rain", RAIN_DANCE)) if m in foe_knows | allies}
     return max(sum(hit(gen, me, foe, mid, p, t, cat, known, foe_knows, allies, double, weather) for p in powers)
                for t in types)
+
+
+FAILS = object()   # (varied_power: the move fails)
+
+
+def varied_power(mid, me, foe, power, known):
+    """max_damage's power of a move whose power varies (its top, or as the battle has it now); `power` for the
+    others; FAILS when the move fails (Fling with nothing held)."""
+    if mid in (216, 218) and me.get("friendship") is not None:   # Return / Frustration
+        f = me["friendship"] if mid == 216 else 255 - me["friendship"]
+        return max(f * 10 // 25, 1)
+    if mid in (284, 323):   # Eruption / Water Spout: lower once hit, so the HP of now is the top
+        return max(150 * me["hp"] // max(me["max_hp"], 1), 1)
+    if mid in (67, 447) and foe.get("weight") is not None:   # Low Kick / Grass Knot (0.1 kg)
+        w = foe["weight"]
+        return 20 if w < 100 else 40 if w < 250 else 60 if w < 500 else 80 if w < 1000 else 100 if w < 2000 else 120
+    if mid in ROLLOUTS:
+        return 30 * 16 * (2 if DEFENSE_CURL in known else 1)
+    if mid == 500:          # Stored Power: 20 + 20 per stage raised
+        return 20 + 20 * sum(max(s - 6, 0) for s in (me.get("stages_all") or me["stages"].values()))
+    if mid == 386:          # Punishment: 60 + 20 per stage the foe raised, up to 200
+        return min(60 + 20 * sum(max(s - 6, 0) for s in (foe.get("stages_all") or foe["stages"].values())), 200)
+    if mid == 374 and not me.get("item"):   # Fling with nothing held fails
+        return FAILS
+    return power
+
+
+def move_types(mid, me, mtype, powers):
+    """max_damage's (types the move may have, its powers): Normalize, Hidden Power's (its power too), Judgment's
+    plate, any type (REAL), Weather Ball's, else its own type."""
+    if me["ability"] == NORMALIZE:
+        return ["NORMAL"], powers
+    if mid == 237 and me.get("ivs") is not None:
+        t, p = hidden_power(me["ivs"])
+        return [t], [p]
+    if mid == 449:   # Judgment: its plate's type
+        return [PLATES.get(me.get("item"), "NORMAL")], powers
+    if mid in ANY_TYPE:
+        return REAL, powers
+    if mid == WEATHER_BALL:
+        return TYPE_OF_WEATHER, powers
+    return [mtype], powers
 
 
 def lifted(me, foe, known, foe_knows, allies, kind):

@@ -8,6 +8,10 @@ from collections import deque
 import numpy as np
 
 import balls as ballmath
+import menus
+import opreg
+
+OPS = opreg.Registry("play4", home=__name__)   # the ops server.Game routes here (server.ROUTED): @OPS.op
 
 STEP = {"up": (0, -1), "down": (0, 1), "left": (-1, 0), "right": (1, 0)}
 LEDGE = {">": "right", "<": "left", "^": "up", "v": "down"}
@@ -35,15 +39,14 @@ def walk_dir(g, d, n):
         while done < n:
             g.tick(1)
             pos = r.position()
+            if pos[0] != last[0] and not (hasattr(r, "seamless") and r.seamless(last[0], pos[0]) and r.on_map()
+                                          and abs(pos[1] - last[1]) + abs(pos[2] - last[2]) <= 2):
+                g.emu.release(d)
+                g.tick(60)
+                return done + 1, "la carte a changé"
             if pos[0] != last[0]:
-                if (hasattr(r, "seamless") and r.seamless(last[0], pos[0]) and r.on_map()
-                        and abs(pos[1] - last[1]) + abs(pos[2] - last[2]) <= 2):
-                    # (the next zone of the same matrix, entered with no door: the coordinates go on, so does the walk)
-                    last, start = (pos[0],) + tuple(last[1:]), (pos[0],) + tuple(start[1:])
-                else:
-                    g.emu.release(d)
-                    g.tick(60)
-                    return done + 1, "la carte a changé"
+                # (the next zone of the same matrix, entered with no door: the coordinates go on, so does the walk)
+                last, start = (pos[0],) + tuple(last[1:]), (pos[0],) + tuple(start[1:])
             if pos != last:
                 done, last, still = max(done + 1, abs(pos[1] - start[1]) + abs(pos[2] - start[2])), pos, 0
                 continue
@@ -53,18 +56,7 @@ def walk_dir(g, d, n):
             if not r.on_map():
                 return done, "interrompu (combat, dialogue ou menu)"
             if still > 44:
-                if lum and max(lum[-45:]) - min(lum[-45:]) > 40:
-                    # a wild Pokémon's flash (met on the last step): the battle comes about 130 frames later
-                    g.emu.release(d)
-                    for _ in range(50):
-                        g.tick(5)
-                        if not r.on_map():
-                            return done, "interrompu (combat, dialogue ou menu)"
-                if r.busy():
-                    g.emu.release(d)
-                    if battle_start(g):   # (Gen 4: a wild Pokémon's flash is a scene for the reader)
-                        return done, "interrompu (combat, dialogue ou menu)"
-                return done, f"bloqué vers {d}"
+                return done, stood_still(g, d, lum)
     finally:
         g.emu.release(d)
     g.tick(18)  # the last step ends
@@ -76,6 +68,25 @@ def walk_dir(g, d, n):
     if pos[0] == start[0]:   # (released in a jump's first half: it lands one tile further)
         done = max(done, abs(pos[1] - start[1]) + abs(pos[2] - start[2]))
     return done, ""
+
+
+def stood_still(g, d, lum):
+    """walk_dir's word once the player has not moved for 45 frames (lum: the top screen's brightness meanwhile,
+    Gen 5): "interrompu ..." when a battle comes (a wild Pokémon's flash, a scene before it), else "bloqué vers d"
+    (the direction released on the way)."""
+    r = g.r
+    if lum and max(lum[-45:]) - min(lum[-45:]) > 40:
+        # a wild Pokémon's flash (met on the last step): the battle comes about 130 frames later
+        g.emu.release(d)
+        for _ in range(50):
+            g.tick(5)
+            if not r.on_map():
+                return "interrompu (combat, dialogue ou menu)"
+    if r.busy():
+        g.emu.release(d)
+        if battle_start(g):   # (Gen 4: a wild Pokémon's flash is a scene for the reader)
+            return "interrompu (combat, dialogue ou menu)"
+    return f"bloqué vers {d}"
 
 
 def battle_start(g, limit=400):
@@ -113,6 +124,7 @@ def settle(g, start_map):
     return " : la carte a changé" if r.position()[0] not in (start_map, "-") else ""
 
 
+@OPS.op("walk", args=lambda c: (int(c.get("dx", 0)), int(c.get("dy", 0))))
 def walk(g, dx, dy):
     total, start, jumped = 0, g.r.position()[0], False
     for d, n in (("right" if dx > 0 else "left", abs(dx)), ("down" if dy > 0 else "up", abs(dy))):
@@ -145,14 +157,15 @@ def path(grid, npcs, start, goal, ways=None, entries=None, free=FREE, levels=Non
         for d, (ax, ay) in STEP.items():
             nxt = (cur[0] + ax, cur[1] + ay)
             c = grid.get(nxt, "?")
-            if LEDGE.get(c) == d:
+            jump = LEDGE.get(c) == d
+            if jump:   # (a ledge: jumped its way only, the player lands one tile further)
                 nxt = (nxt[0] + ax, nxt[1] + ay)
                 c = grid.get(nxt, "?")
-                if c not in free:
-                    continue
-            elif not (c in free or (c == "D" and nxt == goal and (entries or {}).get(nxt, d) == d)):
+            if jump and c not in free:
                 continue
-            elif levels and cur in levels and nxt in levels and abs(levels[cur] - levels[nxt]) > 1.25:
+            if not jump and not (c in free or (c == "D" and nxt == goal and (entries or {}).get(nxt, d) == d)):
+                continue
+            if not jump and levels and cur in levels and nxt in levels and abs(levels[cur] - levels[nxt]) > 1.25:
                 continue
             if nxt in seen or (nxt in npcs and nxt != goal):
                 continue
@@ -161,6 +174,7 @@ def path(grid, npcs, start, goal, ways=None, entries=None, free=FREE, levels=Non
     return None
 
 
+@OPS.op("goto", args=lambda c: (int(c["dx"]), int(c["dy"])))
 def goto(g, tx, ty):
     r = g.r
     if not r.on_map():
@@ -195,55 +209,73 @@ def goto(g, tx, ty):
             route = min(routes, key=len)
             if not route:
                 return f"à côté de ({tx},{ty}), en {where(g)}"
-        i = 0
-        while i < len(route):
-            d = route[i][0]
-            n = 1
-            while i + n < len(route) and route[i + n][0] == d:
-                n += 1
-            # (in tiles: a ledge is one entry of the route and two tiles)
-            here = route[i - 1][1] if i else me
-            tiles = abs(route[i + n - 1][1][0] - here[0]) + abs(route[i + n - 1][1][1] - here[1])
-            done, why = walk_dir(g, d, tiles)
-            if r.position()[0] != start_map:
-                settle(g, start_map)
-                now = r.position()
-                # (Gen 5 outdoors: the next zone of the same matrix, entered with no door, on the route: the
-                # coordinates go on, so does the walk to a goal in the new zone)
-                if (hasattr(r, "seamless") and r.seamless(start_map, now[0]) and r.on_map() and not r.busy()
-                        and now[1:] in [t for _, t in route]):
-                    start_map = now[0]
-                    break
-                return f"la carte a changé, en {where(g)}"
-            if why.startswith("interrompu") or why.startswith("pas sur"):
-                return f"{why}, en {where(g)}"
-            if r.busy() and grid.get(tuple(r.position()[1:])) == "D":
-                # a door that opens before the map changes (Gen 5: a script runs meanwhile): not a scene
-                for _ in range(15):
-                    g.tick(10)
-                    if r.position()[0] != start_map:
-                        settle(g, start_map)
-                        return f"la carte a changé, en {where(g)}"
-                    if not r.busy():
-                        break
-            if r.busy() and battle_start(g):   # (a wild Pokémon met on the last step: its flash, then the battle)
-                return f"interrompu (combat, dialogue ou menu), en {where(g)}"
-            if r.busy():
-                return f"une scène ou un dialogue a commencé (./g text), en {where(g)}"
-            if done < tiles or (r.position()[1], r.position()[2]) != route[i + n - 1][1]:
-                break  # blocked (someone moved in the way): plan again
-            i += n
-        else:
-            note = settle(g, start_map)
-            if not note and r.position()[1:] != (tx, ty) and r.position()[0] == start_map:
-                continue   # (one step short: leaving the water, the jump ashore took a step's turn: once more)
-            if not note and (tx, ty) in ways and r.position()[1:] == (tx, ty):
-                walk_dir(g, ways[(tx, ty)], 1)
-                note = settle(g, start_map)
-            return f"arrivé en {where(g)}" + note
+        said, start_map = follow(g, route, me, grid, ways, (tx, ty), start_map)
+        if said is not None:
+            return said
     return f"goto: arrêté en {where(g)} (chemin bloqué plusieurs fois)"
 
 
+def follow(g, route, me, grid, ways, goal, start_map):
+    """goto's walk along `route` (from me), a straight run at a time: (goto's answer, the map it started on) once
+    done, stopped or moved to another map; (None, the map) to plan again (blocked, one step short, or on into the
+    next zone of the same matrix: then the new zone)."""
+    r = g.r
+    tx, ty = goal
+    i = 0
+    while i < len(route):
+        d = route[i][0]
+        n = 1
+        while i + n < len(route) and route[i + n][0] == d:
+            n += 1
+        # (in tiles: a ledge is one entry of the route and two tiles)
+        here = route[i - 1][1] if i else me
+        tiles = abs(route[i + n - 1][1][0] - here[0]) + abs(route[i + n - 1][1][1] - here[1])
+        done, why = walk_dir(g, d, tiles)
+        if r.position()[0] != start_map:
+            settle(g, start_map)
+            now = r.position()
+            # (Gen 5 outdoors: the next zone of the same matrix, entered with no door, on the route: the
+            # coordinates go on, so does the walk to a goal in the new zone)
+            if (hasattr(r, "seamless") and r.seamless(start_map, now[0]) and r.on_map() and not r.busy()
+                    and now[1:] in [t for _, t in route]):
+                return None, now[0]
+            return f"la carte a changé, en {where(g)}", start_map
+        if why.startswith("interrompu") or why.startswith("pas sur"):
+            return f"{why}, en {where(g)}", start_map
+        # a door that opens before the map changes (Gen 5: a script runs meanwhile): not a scene
+        if r.busy() and grid.get(tuple(r.position()[1:])) == "D" and door_opens(g, start_map):
+            return f"la carte a changé, en {where(g)}", start_map
+        if r.busy() and battle_start(g):   # (a wild Pokémon met on the last step: its flash, then the battle)
+            return f"interrompu (combat, dialogue ou menu), en {where(g)}", start_map
+        if r.busy():
+            return f"une scène ou un dialogue a commencé (./g text), en {where(g)}", start_map
+        if done < tiles or (r.position()[1], r.position()[2]) != route[i + n - 1][1]:
+            return None, start_map  # blocked (someone moved in the way): plan again
+        i += n
+    note = settle(g, start_map)
+    if not note and r.position()[1:] != (tx, ty) and r.position()[0] == start_map:
+        return None, start_map   # (one step short: leaving the water, the jump ashore took a step's turn: once more)
+    if not note and (tx, ty) in ways and r.position()[1:] == (tx, ty):
+        walk_dir(g, ways[(tx, ty)], 1)
+        note = settle(g, start_map)
+    return f"arrivé en {where(g)}" + note, start_map
+
+
+def door_opens(g, start_map):
+    """follow's wait at a door that opens before the map changes: True once the map changed (settled), False when
+    the script ended first or after 150 frames."""
+    r = g.r
+    for _ in range(15):
+        g.tick(10)
+        if r.position()[0] != start_map:
+            settle(g, start_map)
+            return True
+        if not r.busy():
+            return False
+    return False
+
+
+@OPS.op("map")
 def map_view(g):
     r = g.r
     grid, npcs, me, ways = r.walk_grid()
@@ -327,6 +359,7 @@ def box_open(g):
     return np.count_nonzero(box.min(axis=2) > 225) > 0.6 * box.shape[0] * box.shape[1]
 
 
+@OPS.op("text", args=lambda c: (int(c.get("n", 20)),))
 def text(g, n):
     """Presses A through a dialogue, at most n times; stops when the text box is closed, or when a menu appears
     (a choice to make: the game waits for it). The texts read end up under `screen:`."""
@@ -409,17 +442,8 @@ def text(g, n):
             continue
         if not box_open(g):
             # between two texts of a scene (someone walks, an animation): the box comes back
-            grace = getattr(r, "TEXT_GRACE", 0)  # (Gen 5: the balloon closes for a moment between two lines)
-            for k in range(60):
-                if box_open(g) or (not r.busy() and 10 * k >= grace) or (k % 3 == 2 and (forget_screen(g) or team_screen(g))):
-                    break
-                g.tick(10)
-            if not box_open(g) and not (forget_screen(g) or team_screen(g)):
-                if r.busy() and hasattr(r, "signpost") and not r.on_map() and not r.read_state().get("battle"):
-                    why = ("un écran du jeu est ouvert (sac, équipe... : un vendeur attend peut-être une autre vente) : "
-                           "regarde l'image ; press \"b\" le ferme")
-                elif r.busy():
-                    why = "une scène continue sans texte (attends avec press wait120, ou regarde l'image)"
+            ended, why = box_back(g, why)
+            if ended:
                 break
             continue
         if presses >= n:
@@ -438,6 +462,26 @@ def text(g, n):
     if touched["keep"]:
         did.append(f"{touched['keep']} touche(s) sur « {r.word('keep')} » (écran du bas)")
     return f"{' et '.join(did)}, {why}"
+
+
+def box_back(g, why):
+    """text's wait for the box to come back between two texts of a scene (Gen 5: the balloon closes for a moment
+    between two lines): (False, why) when it is back or a touch screen choice came; (True, why: what goes on, the
+    one given when nothing does) when it stays closed."""
+    r = g.r
+    grace = getattr(r, "TEXT_GRACE", 0)  # (Gen 5: the balloon closes for a moment between two lines)
+    for k in range(60):
+        if box_open(g) or (not r.busy() and 10 * k >= grace) or (k % 3 == 2 and (forget_screen(g) or team_screen(g))):
+            break
+        g.tick(10)
+    if box_open(g) or forget_screen(g) or team_screen(g):
+        return False, why
+    if r.busy() and hasattr(r, "signpost") and not r.on_map() and not r.read_state().get("battle"):
+        return True, ("un écran du jeu est ouvert (sac, équipe... : un vendeur attend peut-être une autre vente) : "
+                      "regarde l'image ; press \"b\" le ferme")
+    if r.busy():
+        return True, "une scène continue sans texte (attends avec press wait120, ou regarde l'image)"
+    return True, why
 
 
 def tap(g, at, wait=40):
@@ -636,6 +680,7 @@ def battle_end(g, said, limit=40):
     return r.on_map()
 
 
+@OPS.op("fight", args=lambda c: (int(c.get("n", 1)), int(c.get("target") or 0)))
 def fight(g, slot, target=0):
     """One turn: FIGHT, then the move `slot` (1..4), on the touch screen (and its target in a double battle: see
     `aim`); then the turn's texts are passed until the game asks for the next command."""
@@ -735,6 +780,16 @@ def fight(g, slot, target=0):
                " ; le jeu n'attend pas de commande : regarde l'image"))
 
 
+@OPS.op("run")
+def op_run(g):
+    """`run`: run_away, its answer followed by the escape's odds (the Game's escape_note)."""
+    before = g.r.read_state()
+    msg = run_away(g)
+    if before:
+        msg += g.escape_note(before, msg)
+    return msg
+
+
 def run_away(g):
     r = g.r
     started = not r.read_state().get("battle") and battle_start(g)
@@ -788,18 +843,20 @@ def ball_slot(g, item, order):
     if item not in shown:
         return None
     k, pages = shown.index(item), (len(shown) + 5) // 6
-    for _ in range(pages + 1):
-        if page == k // 6:
-            return k % 6
-        ahead = (k // 6 - page) % pages
-        tap(g, PAGE_NEXT if ahead <= pages - ahead else PAGE_BACK, 60)
+    first = [page]
+
+    def look():   # (the page shown: read above first)
+        if first:
+            return first.pop()
         seen = ballmath.bag_screen(g.r)
-        if seen is None:
-            return None
-        page = seen[1]
-    return None
+        return None if seen is None else seen[1]
+    # the pages as a row that goes round (menus.Menu): next / back the shorter way, next on a tie
+    res = menus.drive(look, lambda key: tap(g, PAGE_NEXT if key == "right" else PAGE_BACK, 60), k // 6,
+                      menu=menus.Menu(pages, horizontal=True, wrap=True), tries=pages + 1)
+    return k % 6 if res else None
 
 
+@OPS.op("catch", args=lambda c: (str(c.get("ball") or ""),))
 def catch(g, ball=""):
     """Throws a ball: the one named (`ball`: English or French, a part of its name), else the best value against
     this Pokémon (ballmath.choose; the first of the pocket when nothing is known). The texts that follow are passed
@@ -884,18 +941,8 @@ def catch(g, ball=""):
 
 
 def run(g, op, cmd):
-    if op == "walk":
-        return walk(g, int(cmd.get("dx", 0)), int(cmd.get("dy", 0)))
-    if op == "goto":
-        return goto(g, int(cmd["dx"]), int(cmd["dy"]))
-    if op == "map":
-        return map_view(g)
-    if op == "text":
-        return text(g, int(cmd.get("n", 20)))
-    if op == "fight":
-        return fight(g, int(cmd.get("n", 1)), int(cmd.get("target") or 0))
-    if op == "run":
-        return run_away(g)
-    if op == "catch":
-        return catch(g, str(cmd.get("ball") or ""))
-    return f"{op}: pas disponible sur DS : passe par le sac avec press / touch et lis l'image"
+    """An op of server.ROUTED for a DS game read in memory (Gen 4, Gen 5): its function here (OPS)."""
+    entry = OPS.get(op)
+    if entry is None:
+        return f"{op}: pas disponible sur DS : passe par le sac avec press / touch et lis l'image"
+    return entry(g, op, cmd)

@@ -13,8 +13,10 @@ a family): see LAYOUT. FireRed / LeafGreen have no blender.
 import unicodedata
 
 import games
+import menus
 
 # the hit range start of each arrow (sArrowHitRangeStart / gUnknown_08216303: the same bytes in R/S and Emerald)
+POUCH = menus.Menu()   # the berry pouch's list (menus.Menu: up / down, one row a press, it scrolls)
 HIT_START = (32, 224, 96, 160, 0)
 # Pokéblock colours (pret PBLOCK_CLR_*), as the French games name them
 COLOURS = ["?", "ROUGE", "BLEU", "ROSE", "VERT", "JAUNE", "VIOLET", "INDIGO", "MARRON", "BLEU CIEL", "OLIVE", "GRIS",
@@ -197,15 +199,14 @@ class Blender:
             if k >= len(ids) or not ids[k]:
                 return "le curseur est sur FERMER LE SAC : ./g blend <baie> (le nom d'une baie de la poche)", ""
         name = self.item_name(ids[k])
-        for _ in range(80):
+
+        def look():
             got = self.pouch_rows()
-            if got is None:
-                return "la poche s'est fermée", name
-            cur = got[1]
-            if cur == k:
-                break
-            g.run_seq("down" if k > cur else "up")
-        else:
+            return None if got is None else got[1]
+        res = menus.drive(look, g.run_seq, k, menu=POUCH, tries=80)
+        if res.why == "lost":
+            return "la poche s'est fermée", name
+        if not res:
             return "le curseur de la poche ne va pas sur la baie", name
         for _ in range(2):   # (a bag just opened can still be fading in: A once more if no menu came)
             g.run_seq("a")
@@ -260,10 +261,11 @@ class Blender:
                 d2 = ((((pos + 2 * speed) & 0xFFFF) >> 8) + 24) - start
                 # BEST, or GOOD when the wheel turns so fast that the next frame jumps over the BEST range
                 hit = 20 <= d1 < 28 or (0 <= d1 < 20 and d2 >= 28)
+                press = not held and hit and self.end_state() == 0
                 if held:   # (one frame down, then up: a new press needs a release between)
                     g.emu.release("a")
                     held = False
-                elif hit and self.end_state() == 0:
+                if press:
                     g.emu.press("a")
                     held, presses = True, presses + 1
                 g.tick(1)

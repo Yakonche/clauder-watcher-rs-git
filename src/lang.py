@@ -34,15 +34,20 @@ def _tables():
     share a name in different languages, the French / English names win over the others."""
     out = {}
     for kind in TABLES:
-        table = {}
-        entries = [(e or {}).get("localised_names") or {} for e in
-                   json.loads((games.DATA / "gen3" / f"{kind}.json").read_text(encoding="utf-8"))]
-        for lang in ("F", "E", "D", "I", "S", "J"):
-            for n in entries:
-                if n.get("F") and n.get("E") and n.get(lang):
-                    table.setdefault(key(n[lang]), {"F": n["F"], "E": n["E"], "J": n.get("J") or n["E"]})
-        out[kind] = table
+        out[kind] = _table(kind)
     return out
+
+
+def _table(kind):
+    """_tables, one kind's: {key of a name in any language: {"F", "E", "J"}}, the French / English names first."""
+    table = {}
+    entries = [(e or {}).get("localised_names") or {} for e in
+               json.loads((games.DATA / "gen3" / f"{kind}.json").read_text(encoding="utf-8"))]
+    for lang in ("F", "E", "D", "I", "S", "J"):
+        for n in entries:
+            if n.get("F") and n.get("E") and n.get(lang):
+                table.setdefault(key(n[lang]), {"F": n["F"], "E": n["E"], "J": n.get("J") or n["E"]})
+    return table
 
 
 EXTRA = {}   # kind -> {key of a name: {"F", "E", "J"}}: learned from two ROMs of one game (learn)

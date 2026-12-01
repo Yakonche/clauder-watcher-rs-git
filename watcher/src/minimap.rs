@@ -331,69 +331,7 @@ pub fn draw(
                 _ => FLOOR,
             });
             p.rect_filled(r, 0.0, base);
-            match ch {
-                '#' => {
-                    // blocked: a darker bottom edge, so walls read as raised
-                    let e = (t / 6.0).max(1.0 / ppp);
-                    p.rect_filled(Rect::from_min_max(pos2(r.left(), r.bottom() - e), r.max), 0.0, shade(base, 0.6));
-                }
-                '"' => {
-                    let tip = mix(base, Color32::from_rgb(200, 255, 170), 0.45);
-                    for k in [0.25, 0.75] {
-                        let bx = r.left() + t * k;
-                        p.line_segment([pos2(bx, r.top() + t / 3.0), pos2(bx, r.bottom() - t / 5.0)], Stroke::new(1.0, tip));
-                    }
-                }
-                '~' => {
-                    let wave = mix(base, Color32::WHITE, 0.45);
-                    p.line_segment([pos2(r.left() + 1.0, r.center().y), pos2(r.right() - 1.0, r.center().y)], Stroke::new(1.0, wave));
-                }
-                'v' => {
-                    p.rect_filled(Rect::from_min_max(pos2(r.left(), r.bottom() - band), r.max), 0.0, LEDGE);
-                }
-                '^' => {
-                    p.rect_filled(Rect::from_min_max(r.min, pos2(r.right(), r.top() + band)), 0.0, LEDGE);
-                }
-                '<' => {
-                    p.rect_filled(Rect::from_min_max(r.min, pos2(r.left() + band, r.bottom())), 0.0, LEDGE);
-                }
-                '>' => {
-                    p.rect_filled(Rect::from_min_max(pos2(r.right() - band, r.top()), r.max), 0.0, LEDGE);
-                }
-                'C' => {
-                    // blocked until cut: the wall's dark edge, and a bright crown with a notch (the cut)
-                    let e = (t / 6.0).max(1.0 / ppp);
-                    p.rect_filled(Rect::from_min_max(pos2(r.left(), r.bottom() - e), r.max), 0.0, shade(base, 0.6));
-                    let c = r.center();
-                    p.circle(c, (t / 2.0 - t / 7.0).max(1.0 / ppp), CUT, Stroke::new((t / 12.0).max(1.0 / ppp), OUTLINE));
-                    if t >= 6.0 {
-                        let k = t / 5.0;
-                        p.line_segment([c + vec2(-k, k), c + vec2(k, -k)], Stroke::new((t / 10.0).max(1.0 / ppp), OUTLINE));
-                    }
-                }
-                'H' => {
-                    let e = (t / 6.0).max(1.0 / ppp);
-                    p.rect_filled(Rect::from_min_max(pos2(r.left(), r.bottom() - e), r.max), 0.0, shade(base, 0.6));
-                    let c = r.center();
-                    p.circle(c, (t / 2.0 - t / 7.0).max(1.0 / ppp), HEADBUTT, Stroke::new((t / 12.0).max(1.0 / ppp), OUTLINE));
-                    if t >= 6.0 {
-                        p.circle_filled(c, t / 9.0, Color32::from_rgb(240, 250, 240));
-                    }
-                }
-                'D' => {
-                    let m = t / 4.0;
-                    p.rect_filled(r.shrink(m / 2.0), 0.0, DOOR);
-                    p.rect_filled(Rect::from_min_max(pos2(r.left() + m, r.top() + m), pos2(r.right() - m, r.bottom() - m / 2.0)), 0.0, DOOR_IN);
-                }
-                'N' => match object_at(fm, x, y) {
-                    Some(o) if o["kind"] == "berry" => berry(p, r, t, ppp, o, icons),
-                    o => object(p, r, t, ppp, o.map_or(("person", "", false, ""), |o| {
-                        (o["kind"].as_str().unwrap_or("person"), o["facing"].as_str().unwrap_or(""), o["trainer"] == "new",
-                         o["thing"].as_str().unwrap_or(""))
-                    })),
-                },
-                _ => {}
-            }
+            cell_marks(p, r, ch, base, (t, ppp, band), fm, (x, y), icons);
         }
     }
     // the player last, a little bigger, so it stays visible on any tile
@@ -422,6 +360,84 @@ pub fn draw(
     }
     p.rect_stroke(cell(x, y), 0.0, Stroke::new(1.5, HOVER), eframe::egui::StrokeKind::Inside);
     Some(describe(fm, x, y, px + mx0, py + my0))
+}
+
+/// What a cell shows over its ground colour `base`, by its character `ch` (wall edge, grass, water, ledge, Cut tree,
+/// Headbutt tree, door, object at map index (x, y)); `(t, ppp, band)`: the cell's size, pixels per point, a ledge's band.
+#[allow(clippy::too_many_arguments)]
+fn cell_marks(
+    p: &Painter,
+    r: Rect,
+    ch: char,
+    base: Color32,
+    (t, ppp, band): (f32, f32, f32),
+    fm: &Value,
+    (x, y): (i64, i64),
+    icons: &std::collections::HashMap<String, (eframe::egui::TextureId, [usize; 2])>,
+) {
+    match ch {
+        '#' => {
+            // blocked: a darker bottom edge, so walls read as raised
+            let e = (t / 6.0).max(1.0 / ppp);
+            p.rect_filled(Rect::from_min_max(pos2(r.left(), r.bottom() - e), r.max), 0.0, shade(base, 0.6));
+        }
+        '"' => {
+            let tip = mix(base, Color32::from_rgb(200, 255, 170), 0.45);
+            for k in [0.25, 0.75] {
+                let bx = r.left() + t * k;
+                p.line_segment([pos2(bx, r.top() + t / 3.0), pos2(bx, r.bottom() - t / 5.0)], Stroke::new(1.0, tip));
+            }
+        }
+        '~' => {
+            let wave = mix(base, Color32::WHITE, 0.45);
+            p.line_segment([pos2(r.left() + 1.0, r.center().y), pos2(r.right() - 1.0, r.center().y)], Stroke::new(1.0, wave));
+        }
+        'v' => {
+            p.rect_filled(Rect::from_min_max(pos2(r.left(), r.bottom() - band), r.max), 0.0, LEDGE);
+        }
+        '^' => {
+            p.rect_filled(Rect::from_min_max(r.min, pos2(r.right(), r.top() + band)), 0.0, LEDGE);
+        }
+        '<' => {
+            p.rect_filled(Rect::from_min_max(r.min, pos2(r.left() + band, r.bottom())), 0.0, LEDGE);
+        }
+        '>' => {
+            p.rect_filled(Rect::from_min_max(pos2(r.right() - band, r.top()), r.max), 0.0, LEDGE);
+        }
+        'C' => {
+            // blocked until cut: the wall's dark edge, and a bright crown with a notch (the cut)
+            let e = (t / 6.0).max(1.0 / ppp);
+            p.rect_filled(Rect::from_min_max(pos2(r.left(), r.bottom() - e), r.max), 0.0, shade(base, 0.6));
+            let c = r.center();
+            p.circle(c, (t / 2.0 - t / 7.0).max(1.0 / ppp), CUT, Stroke::new((t / 12.0).max(1.0 / ppp), OUTLINE));
+            if t >= 6.0 {
+                let k = t / 5.0;
+                p.line_segment([c + vec2(-k, k), c + vec2(k, -k)], Stroke::new((t / 10.0).max(1.0 / ppp), OUTLINE));
+            }
+        }
+        'H' => {
+            let e = (t / 6.0).max(1.0 / ppp);
+            p.rect_filled(Rect::from_min_max(pos2(r.left(), r.bottom() - e), r.max), 0.0, shade(base, 0.6));
+            let c = r.center();
+            p.circle(c, (t / 2.0 - t / 7.0).max(1.0 / ppp), HEADBUTT, Stroke::new((t / 12.0).max(1.0 / ppp), OUTLINE));
+            if t >= 6.0 {
+                p.circle_filled(c, t / 9.0, Color32::from_rgb(240, 250, 240));
+            }
+        }
+        'D' => {
+            let m = t / 4.0;
+            p.rect_filled(r.shrink(m / 2.0), 0.0, DOOR);
+            p.rect_filled(Rect::from_min_max(pos2(r.left() + m, r.top() + m), pos2(r.right() - m, r.bottom() - m / 2.0)), 0.0, DOOR_IN);
+        }
+        'N' => match object_at(fm, x, y) {
+            Some(o) if o["kind"] == "berry" => berry(p, r, t, ppp, o, icons),
+            o => object(p, r, t, ppp, o.map_or(("person", "", false, ""), |o| {
+                (o["kind"].as_str().unwrap_or("person"), o["facing"].as_str().unwrap_or(""), o["trainer"] == "new",
+                 o["thing"].as_str().unwrap_or(""))
+            })),
+        },
+        _ => {}
+    }
 }
 
 /// A berry tree in its cell: brown soil; growing, a green sprout taller at each stage (a pink flower last) and a blue
@@ -454,45 +470,49 @@ fn berry(p: &Painter, r: Rect, t: f32, ppp: f32, o: &Value, icons: &std::collect
                 p.circle_filled(c, t / 7.0, shade(BERRY_RED, 0.5));
             }
         }
-        _ => {
-            let soil = r.shrink(t / 8.0);
-            p.rect(soil, t / 8.0, SOIL, Stroke::new(1.0, OUTLINE), eframe::egui::StrokeKind::Inside);
-            let furrow = Stroke::new((t / 14.0).max(1.0 / ppp), shade(SOIL, 0.7));
-            for k in [0.35, 0.65] {
-                let y = soil.top() + soil.height() * k;
-                p.line_segment([pos2(soil.left() + t / 8.0, y), pos2(soil.right() - t / 8.0, y)], furrow);
-            }
-            let tall = match o["stage"].as_str().unwrap_or("") {
-                "planted" => 0.12,
-                "sprouted" => 0.3,
-                "taller" => 0.5,
-                "flowering" => 0.55,
-                _ => return, // empty soil
-            };
-            let foot = pos2(c.x, soil.bottom() - t / 8.0);
-            let top = foot - vec2(0.0, t * tall);
-            let stem = Stroke::new((t / 9.0).max(1.0), SPROUT);
-            p.line_segment([foot, top], stem);
-            if tall >= 0.3 {
-                let leaf = t * tall * 0.45;
-                p.line_segment([foot - vec2(0.0, t * tall * 0.45), foot - vec2(leaf, t * tall * 0.75)], stem);
-                p.line_segment([foot - vec2(0.0, t * tall * 0.45), foot - vec2(-leaf, t * tall * 0.75)], stem);
-            }
-            if o["stage"] == "flowering" {
-                p.circle(top, t / 7.0, FLOWER, Stroke::new(1.0, OUTLINE));
-            }
-            if o["water"].as_bool() == Some(true) {
-                // a drop in the top right corner: watering this stage gives more berries
-                let d = pos2(r.right() - t / 5.0, r.top() + t / 4.0);
-                let rad = (t / 8.0).max(1.5 / ppp);
-                p.add(eframe::egui::Shape::convex_polygon(
-                    vec![d - vec2(0.0, rad * 2.0), d + vec2(rad * 0.95, rad * 0.1), d - vec2(rad * 0.95, -rad * 0.1)],
-                    DROP,
-                    Stroke::NONE,
-                ));
-                p.circle_filled(d + vec2(0.0, rad * 0.3), rad, DROP);
-            }
-        }
+        _ => growing(p, r, c, t, ppp, o),
+    }
+}
+
+/// A berry tree not ripe yet (berry's last case): its soil with furrows, the sprout of its stage, the drop when
+/// that stage is not watered yet.
+fn growing(p: &Painter, r: Rect, c: Pos2, t: f32, ppp: f32, o: &Value) {
+    let soil = r.shrink(t / 8.0);
+    p.rect(soil, t / 8.0, SOIL, Stroke::new(1.0, OUTLINE), eframe::egui::StrokeKind::Inside);
+    let furrow = Stroke::new((t / 14.0).max(1.0 / ppp), shade(SOIL, 0.7));
+    for k in [0.35, 0.65] {
+        let y = soil.top() + soil.height() * k;
+        p.line_segment([pos2(soil.left() + t / 8.0, y), pos2(soil.right() - t / 8.0, y)], furrow);
+    }
+    let tall = match o["stage"].as_str().unwrap_or("") {
+        "planted" => 0.12,
+        "sprouted" => 0.3,
+        "taller" => 0.5,
+        "flowering" => 0.55,
+        _ => return, // empty soil
+    };
+    let foot = pos2(c.x, soil.bottom() - t / 8.0);
+    let top = foot - vec2(0.0, t * tall);
+    let stem = Stroke::new((t / 9.0).max(1.0), SPROUT);
+    p.line_segment([foot, top], stem);
+    if tall >= 0.3 {
+        let leaf = t * tall * 0.45;
+        p.line_segment([foot - vec2(0.0, t * tall * 0.45), foot - vec2(leaf, t * tall * 0.75)], stem);
+        p.line_segment([foot - vec2(0.0, t * tall * 0.45), foot - vec2(-leaf, t * tall * 0.75)], stem);
+    }
+    if o["stage"] == "flowering" {
+        p.circle(top, t / 7.0, FLOWER, Stroke::new(1.0, OUTLINE));
+    }
+    if o["water"].as_bool() == Some(true) {
+        // a drop in the top right corner: watering this stage gives more berries
+        let d = pos2(r.right() - t / 5.0, r.top() + t / 4.0);
+        let rad = (t / 8.0).max(1.5 / ppp);
+        p.add(eframe::egui::Shape::convex_polygon(
+            vec![d - vec2(0.0, rad * 2.0), d + vec2(rad * 0.95, rad * 0.1), d - vec2(rad * 0.95, -rad * 0.1)],
+            DROP,
+            Stroke::NONE,
+        ));
+        p.circle_filled(d + vec2(0.0, rad * 0.3), rad, DROP);
     }
 }
 
@@ -512,73 +532,7 @@ fn object(p: &Painter, r: Rect, t: f32, ppp: f32, (kind, facing, fresh, thing): 
             p.circle_stroke(c, rad, Stroke::new(1.0, OUTLINE));
             p.circle_filled(c, rad * 0.32, BALL_WHITE);
         }
-        "thing" => {
-            let line = Stroke::new((t / 12.0).max(1.0 / ppp), OUTLINE);
-            let big = t / 2.0 - t / 10.0;
-            match thing {
-                "boulder" => {
-                    p.circle(c, big, BOULDER, line);
-                    p.circle_filled(c + vec2(-big * 0.3, -big * 0.35), big * 0.3, BOULDER_LIGHT);
-                }
-                "rock" => {
-                    p.circle(c, big * 0.9, ROCK, line);
-                    if t >= 6.0 {
-                        // the crack Rock Smash opens
-                        let k = big * 0.55;
-                        let crack = Stroke::new((t / 14.0).max(1.0 / ppp), OUTLINE);
-                        p.line_segment([c + vec2(-k * 0.2, -k), c + vec2(k * 0.15, -k * 0.1)], crack);
-                        p.line_segment([c + vec2(k * 0.15, -k * 0.1), c + vec2(-k * 0.25, k * 0.45)], crack);
-                    }
-                }
-                "cut" => {
-                    p.circle(c, big, CUT, line);
-                    if t >= 6.0 {
-                        let k = t / 5.0;
-                        p.line_segment([c + vec2(-k, k), c + vec2(k, -k)], Stroke::new((t / 10.0).max(1.0 / ppp), OUTLINE));
-                    }
-                }
-                // a sign: a wooden board on its post
-                "sign" => {
-                    p.rect_filled(Rect::from_center_size(c + vec2(0.0, big * 0.45), vec2(t / 7.0, big)), 0.0, WOOD_DARK);
-                    p.rect(Rect::from_center_size(c - vec2(0.0, big * 0.2), vec2(big * 1.8, big * 1.1)), t / 12.0, WOOD, line, eframe::egui::StrokeKind::Inside);
-                }
-                // a statue: a grey pillar on its base
-                "statue" | "triangle" => {
-                    p.rect(Rect::from_center_size(c + vec2(0.0, big * 0.7), vec2(big * 1.7, big * 0.5)), 0.0, STONE_DARK, line, eframe::egui::StrokeKind::Inside);
-                    p.rect(Rect::from_center_size(c - vec2(0.0, big * 0.2), vec2(big * 1.0, big * 1.5)), t / 10.0, STONE, line, eframe::egui::StrokeKind::Inside);
-                }
-                // a sheet: paper, clipboard, Pokédex, town map
-                "paper" | "clipboard" | "pokedex" | "town_map" => {
-                    p.rect(Rect::from_center_size(c, vec2(big * 1.3, big * 1.7)), t / 14.0, PAPER, line, eframe::egui::StrokeKind::Inside);
-                    if t >= 8.0 {
-                        for k in [-0.4, 0.0, 0.4] {
-                            p.line_segment([c + vec2(-big * 0.4, big * k), c + vec2(big * 0.4, big * k)], Stroke::new((t / 18.0).max(1.0 / ppp), PAPER_INK));
-                        }
-                    }
-                }
-                // a fossil, the Old Amber, a gem, the meteorite: an amber stone
-                "fossil" | "old_amber" | "gem" | "meteorite" => {
-                    let pts = vec![c + vec2(0.0, -big), c + vec2(big * 0.85, 0.0), c + vec2(0.0, big), c - vec2(big * 0.85, 0.0)];
-                    p.add(eframe::egui::Shape::convex_polygon(pts, AMBER, line));
-                }
-                // a doll / cushion: a pink body and head
-                "doll" => {
-                    p.circle(c + vec2(0.0, big * 0.25), big * 0.75, DOLL, line);
-                    p.circle(c - vec2(0.0, big * 0.55), big * 0.45, DOLL, line);
-                }
-                // a Poké Ball that is no item: the item's ball, greyed
-                "ball" => {
-                    let rad = big * 0.8;
-                    p.circle_filled(c, rad, hex(0xc8c8c8));
-                    let top: Vec<Pos2> = (0..=12).map(|i| std::f32::consts::PI * i as f32 / 12.0).map(|a| c + vec2(a.cos() * rad, -a.sin() * rad)).collect();
-                    p.add(eframe::egui::Shape::convex_polygon(top, hex(0x8a8a8a), Stroke::NONE));
-                    p.circle_stroke(c, rad, Stroke::new(1.0, OUTLINE));
-                }
-                _ => {
-                    p.rect(r.shrink(t / 5.0), t / 6.0, THING, Stroke::new(1.0, OUTLINE), eframe::egui::StrokeKind::Inside);
-                }
-            }
-        }
+        "thing" => thing_shape(p, r, c, t, ppp, thing),
         _ => {
             p.circle(c, rad, if fresh { TRAINER } else { PERSON }, Stroke::new(1.0, OUTLINE));
             if fresh {
@@ -601,6 +555,79 @@ fn object(p: &Painter, r: Rect, t: f32, ppp: f32, (kind, facing, fresh, thing): 
             let base = c + d * (rad * 0.25);
             let pts = vec![tip, base + side * rad * 0.7, base - side * rad * 0.7];
             p.add(eframe::egui::Shape::convex_polygon(pts, OUTLINE, Stroke::NONE));
+        }
+    }
+}
+
+/// A thing in its cell (object's "thing" case), by its name: boulder, rock, Cut tree, sign, statue, sheet, amber
+/// stone, doll, greyed ball, else a grey rounded block.
+fn thing_shape(p: &Painter, r: Rect, c: Pos2, t: f32, ppp: f32, thing: &str) {
+    let line = Stroke::new((t / 12.0).max(1.0 / ppp), OUTLINE);
+    let big = t / 2.0 - t / 10.0;
+    match thing {
+        "boulder" => {
+            p.circle(c, big, BOULDER, line);
+            p.circle_filled(c + vec2(-big * 0.3, -big * 0.35), big * 0.3, BOULDER_LIGHT);
+        }
+        "rock" => {
+            p.circle(c, big * 0.9, ROCK, line);
+            if t >= 6.0 {
+                // the crack Rock Smash opens
+                let k = big * 0.55;
+                let crack = Stroke::new((t / 14.0).max(1.0 / ppp), OUTLINE);
+                p.line_segment([c + vec2(-k * 0.2, -k), c + vec2(k * 0.15, -k * 0.1)], crack);
+                p.line_segment([c + vec2(k * 0.15, -k * 0.1), c + vec2(-k * 0.25, k * 0.45)], crack);
+            }
+        }
+        "cut" => {
+            p.circle(c, big, CUT, line);
+            if t >= 6.0 {
+                let k = t / 5.0;
+                p.line_segment([c + vec2(-k, k), c + vec2(k, -k)], Stroke::new((t / 10.0).max(1.0 / ppp), OUTLINE));
+            }
+        }
+        // a sign: a wooden board on its post
+        "sign" => {
+            p.rect_filled(Rect::from_center_size(c + vec2(0.0, big * 0.45), vec2(t / 7.0, big)), 0.0, WOOD_DARK);
+            p.rect(Rect::from_center_size(c - vec2(0.0, big * 0.2), vec2(big * 1.8, big * 1.1)), t / 12.0, WOOD, line, eframe::egui::StrokeKind::Inside);
+        }
+        // a statue: a grey pillar on its base
+        "statue" | "triangle" => {
+            p.rect(Rect::from_center_size(c + vec2(0.0, big * 0.7), vec2(big * 1.7, big * 0.5)), 0.0, STONE_DARK, line, eframe::egui::StrokeKind::Inside);
+            p.rect(Rect::from_center_size(c - vec2(0.0, big * 0.2), vec2(big * 1.0, big * 1.5)), t / 10.0, STONE, line, eframe::egui::StrokeKind::Inside);
+        }
+        // a sheet: paper, clipboard, Pokédex, town map
+        "paper" | "clipboard" | "pokedex" | "town_map" => sheet(p, c, t, ppp, big, line),
+        // a fossil, the Old Amber, a gem, the meteorite: an amber stone
+        "fossil" | "old_amber" | "gem" | "meteorite" => {
+            let pts = vec![c + vec2(0.0, -big), c + vec2(big * 0.85, 0.0), c + vec2(0.0, big), c - vec2(big * 0.85, 0.0)];
+            p.add(eframe::egui::Shape::convex_polygon(pts, AMBER, line));
+        }
+        // a doll / cushion: a pink body and head
+        "doll" => {
+            p.circle(c + vec2(0.0, big * 0.25), big * 0.75, DOLL, line);
+            p.circle(c - vec2(0.0, big * 0.55), big * 0.45, DOLL, line);
+        }
+        // a Poké Ball that is no item: the item's ball, greyed
+        "ball" => {
+            let rad = big * 0.8;
+            p.circle_filled(c, rad, hex(0xc8c8c8));
+            let top: Vec<Pos2> = (0..=12).map(|i| std::f32::consts::PI * i as f32 / 12.0).map(|a| c + vec2(a.cos() * rad, -a.sin() * rad)).collect();
+            p.add(eframe::egui::Shape::convex_polygon(top, hex(0x8a8a8a), Stroke::NONE));
+            p.circle_stroke(c, rad, Stroke::new(1.0, OUTLINE));
+        }
+        _ => {
+            p.rect(r.shrink(t / 5.0), t / 6.0, THING, Stroke::new(1.0, OUTLINE), eframe::egui::StrokeKind::Inside);
+        }
+    }
+}
+
+/// A sheet (paper, clipboard, Pokédex, town map): the page, and its lines of ink when the cell is big enough.
+fn sheet(p: &Painter, c: Pos2, t: f32, ppp: f32, big: f32, line: Stroke) {
+    p.rect(Rect::from_center_size(c, vec2(big * 1.3, big * 1.7)), t / 14.0, PAPER, line, eframe::egui::StrokeKind::Inside);
+    if t >= 8.0 {
+        for k in [-0.4, 0.0, 0.4] {
+            p.line_segment([c + vec2(-big * 0.4, big * k), c + vec2(big * 0.4, big * k)], Stroke::new((t / 18.0).max(1.0 / ppp), PAPER_INK));
         }
     }
 }

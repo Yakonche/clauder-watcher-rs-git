@@ -20,7 +20,7 @@ must not read it: the window passes `claudeMdExcludes` for this file (keep it th
 |---|---|
 | `ClaudePokemon.exe` | the window (Rust, eframe/egui 0.31, built from `watcher/`) |
 | `watcher/src/main.rs` | entry: panic hook → `runtime/watch.log`, kill-on-close job, viewport (maximized, or off screen in snapshot mode) |
-| `watcher/src/ui.rs` | `App`: fonts (Cascadia Mono / Consolas, Segoe UI); panels header, Partie, Écran, Agent en cours / Consommation, Carte (drawn map or `./g map` text, `map_raw`), Flux en direct (virtualized: `ScrollArea::show_viewport` + cached galleys; hover explanation bubble, `explain` off/fr/en); `toggles()`; order box (Maintenant / Après l'étape); bottom bar = every key (`Act`, `act()`, `key_button` centred on the capitals' ink); F4/F5/F9 pickers (`Pick`, `picker_view`); game menu overlay (box-art cards, `refresh_covers`); screenshots: click = `lightbox_view`, right click = `shot_menu`; snapshot test mode |
+| `watcher/src/ui/` | `App` (`mod.rs`: state, types, core; `frame.rs`: `update` as a sequence of panel methods (header, key bar, order box, team, middle column, screen, map, feed, overlays); `menu.rs` games menu and covers; `feed.rs`; `input.rs` keys and controller; `pickers.rs` F4/F5/F9; `editor.rs` F1; `font_menu.rs` F12; `bag.rs`; `agent_panel.rs` usage; `lightbox.rs` screenshots; `widgets.rs`; `snapshot.rs` test mode). Children use `use super::*;` and `pub(super)` |
 | `watcher/src/shots.rs` | save a feed screenshot: `rfd` dialog owned by the window (on a thread), last folder in watch-state `shot_dir` |
 | `watcher/src/worker.rs` | agent loop (`claude -p` per step in `agent/<game>/`, stream-json → feed), engine polling (`peek`), commands (`/auto /game /stop /now /model /effort /ordres /oublie` or an order), immediate orders (`order_now`: `taskkill /T` on the step, `abort` op, then `claude -p --resume <same session>`; a resume failing in < 15 s runs the order fresh), `set_model` / `set_effort` / `set_speed`, `model_label`, `models`, toggles (F7 sound, F6 display, F10 team language); settings `volume` (0..100, header slider, synced each peek) and `pad_resume_s` (30 s, 0 = never; `pad_timer` in `poll_game`) |
 | `watcher/src/sys.rs` | project root, `runtime/`, `dev.json`, engine process (`ensure_server`, detached + breakaway), TCP JSON `send`, shared-memory frames, job object, `claude.exe` lookup |
@@ -35,10 +35,12 @@ must not read it: the window passes `claudeMdExcludes` for this file (keep it th
 | `src/claude_pokemon.py` | entry: `--server`, `--play OP…` (the agents' `./g`), `--prepare GAME` (writes `agent/<game>/`, prints its path), `--games` (menu JSON), `--covers`, `--selftest` |
 | `src/games.py` | profiles (`GAMES`: 43 games, `_gb` / `_gba` / `_nds`), `ROOT` (folder above `engine/` or `src/`), `RUNTIME`, current game (`runtime/game.txt`), ROM identification (`identify`, `rom_path`: SHA-1 first, else the header of a ROM no profile claims by hash), GB/GBA symbols (`sym_file`, aliases, Gen 3 `ram_shift` / `sym_fix` / `funcs_extra`), map names, port + frame constants (`dev.json` override) |
 | `src/emu.py` | `PyBoyEmu` (GB/GBC), `MgbaEmu` (GBA, mGBA libretro core via libretro.py), `NdsEmu` (DS, melonDS DS core) |
-| `src/ram.py`, `ram3.py` | `Gen1Reader`, `Gen2Reader` (charset per language: `charset(name)`); `Gen3Reader` (Ruby/Sapphire `rs`, Emerald, FireRed/LeafGreen `frlg`; any language). Party and enemy carry `dex` (national) |
-| `src/ram4.py`, `play4.py`, `rom4.py`, `ram5.py`, `rom5.py` | Gen 4 / Gen 5 readers, DS play logic (touch, menus, goto), ROM files (narc) |
-| `src/ram_pmd.py` | Mystery Dungeon readers (`RedReader`, `SkyReader`) |
-| `src/server.py` | emulator server (one at a time, `runtime/server.lock` + exclusive port); pacing; command handler; frame publisher; DMG colouring; `dress()` adds `name_en`, `name_fr`, `icon` in `peek` |
+| `src/ram.py` (+ `ram_base.py`, `ram_gen1.py`, `ram_gen2.py`), `ram3.py` (+ `ram3_*.py` mixins, `ram3_layouts.py`) | `Gen1Reader`, `Gen2Reader` (charset per language: `charset(name)`); `Gen3Reader` (Ruby/Sapphire `rs`, Emerald, FireRed/LeafGreen `frlg`; any language): the class in `ram3.py` combines the mixins (map, text, menus, bag, fly, dex, boxes). Each facade module re-exports every name used elsewhere |
+| `src/ram4.py` (+ `ram4_field/menus/battle/storage.py` mixins), `ds_common.py`, `ds_boxes.py`, `ds_map.py`, `ds_dex.py`, `ds_layouts.py`, `ram5.py`, `play4.py`, `rom4.py`, `rom5.py` | Gen 4 / Gen 5 readers (`MainSeriesDS` base), shared DS helpers and structure layouts, DS play logic (touch, menus, goto), ROM files (narc) |
+| `src/ram_pmd.py` (+ `pmd_common.py`, `pmd_sky.py`, `pmd_red*.py`, `pmd_layouts.py`) | Mystery Dungeon readers (`RedReader`, `SkyReader`, declared in `ram_pmd` itself: boxes.py tests their `__module__`) and commands |
+| `src/server.py` (+ `game_map.py`, `game_battle.py`, `game_fly.py`, `game_peek.py`, `game_text.py`, `game_states.py` mixins of `Game`) | emulator server (one at a time, `runtime/server.lock` + exclusive port); pacing; command handler; frame publisher; DMG colouring; `dress()` adds `name_en`, `name_fr`, `icon` in `peek` |
+| `src/opreg.py`, `menus.py`, `layout.py`, `reader.py` | the shared systems: op registry (`@GAME.op("goto", args=…)`, one per routed module: play4 `OPS`, ram_pmd), the menu-navigation engine (`Menu` model, `plan` / `drive` / `walk`), memory structures declared as data (`Layout`: one unpack when possible, field by field otherwise), the readers' common base (`GameReader`: required methods, optional capabilities, `supports()`) |
+| `tests/` | unit tests (`python -m unittest discover tests`): catch maths, `./g` parsing, op registry, menus planner, layouts (offsets checked against the pret .sym files and struct sizes), readers |
 | `src/play.py` | client: starts the server if needed, sends one JSON command, prints a compact state (`play.fmt`) |
 | `src/balls.py`, `legends.py`, `journal.py`, `pokedex.py`, `boxes.py`, `boxmon.py`, `damage*.py` | ball choice, event legendaries, recording, Pokédex, PC boxes, box stats, damage bounds |
 | `src/blender.py`, `poffin.py`, `voltorb.py`, `contest.py`, `dig.py` | engine-played mini-games |
@@ -90,6 +92,19 @@ must not read it: the window passes `claudeMdExcludes` for this file (keep it th
   of Claude's commands (GBA tops out ~x23, so x5 is safe); applies at once even mid-command; idle is always x1.
 
 ## Conventions and gotchas
+
+- **Code structure rules** (since the refactors of December 2026, checked by the tests and the depth scripts):
+  no file over ~1500 lines (2000 hard); no function nested deeper than 3 block levels (if/for/while/with/try,
+  closures in Rust; the body is level 0; an `elif` counts as a level): extract named helpers, use guard returns,
+  tables instead of if/elif chains. Memory structures go in a `Layout` named after the game's sources, not as
+  offsets in the code. A new `./g` op is registered with `opreg` (a decorator), not added to a chain. A cursor that
+  moves to a target goes through `menus` (plan / drive). Refactors are proven with A/B harnesses: the old and new
+  code run on hundreds of save states, every op answer, screen hash and frame count compared (Crystal: pin the wall
+  clock, PyBoy's RTC reads the real time at C level).
+- **TRAP: dev.json with a BOM**: PowerShell's `Set-Content -Encoding utf8` writes one; JSON readers rejected it and
+  a development copy silently fell back to the live install's port and frame mapping (test frames in the live
+  window). The readers now skip a BOM (`utf-8-sig`, `trim_start_matches('\u{feff}')`); write dev.json with
+  `[IO.File]::WriteAllText`.
 - ROMs: `games.rom_path` takes `rom/<usual name>`, else any ROM in `rom/` whose header matches (`games.HEADERS`: GB
   title / GBA game code / DS code), so any file name works; the menu lists only ROMs present. All paths are relative to
   the program (window `sys::root`, engine `games.ROOT`, agents' `g` its own folder): the folder can be renamed.
@@ -108,7 +123,7 @@ must not read it: the window passes `claudeMdExcludes` for this file (keep it th
 - Gen 3 icons: found by searching the ROM for the icon palette table (indices 0x1B8 before it, `gMonIconTable` 0x6E0
   before that), 4bpp 32×32 first frame. Gen 1/2 and DS: see Pokédex, boxes, bag, items, icons. The window crops icons to
   their alpha box.
-- Agent instructions: F1 edits `data/agent_template.md` (str.format fields checked by `check_template` in ui.rs: keep in
+- Agent instructions: F1 edits `data/agent_template.md` (str.format fields checked by `check_template` in ui/editor.rs: keep in
   sync with `agent.agent_dir`); `data/agent_template.default.md` = shipped text. Rules: see Agent instructions
   (template).
 - Gen 1 map cells by identity, not colour (Red has 4 shades): bottom-left tile of each cell vs ROM tables (LedgeTiles,
@@ -510,6 +525,25 @@ must not read it: the window passes `claudeMdExcludes` for this file (keep it th
   Em; R/S one trip only (0xCE); FRLG var 0x4076 ≥5. Refused in battle, off CB2_OVERWORLD, `field_locked()`, full pocket.
 
 ### Gen 4-5 (DS) readers
+- Gen 5 battle parties (ds_layouts.BATTLE_PARTY5, ram5.battle_party): per trainer 6 u32 pointers to BATTLE_POKEMON5
+  structures + u8 count (0x1C each, trainers one after the other: mine, then the opponent's; twice, one per copy of
+  the structures). Battle order: the ones on the field first (a switch moves the sent one to the front; B2 seen).
+  `enemies` = the first N of each opposing party, N = Pokémon per side by the rule / number of opposing trainers.
+  Rule: heap block "btl_setup.c" data u32 competitor (0 wild, 1 trainer), u32 rule (0 single, 1 double, 2 triple,
+  3 rotation) (White single + double, FR Black / Black 2 wild). Rotation counted as 1 (the front one): not seen.
+  TRAP (was): every opposing party member was listed as "on the field" (Cheren's reserve Purrloin: "PV adverses
+  40/32", plural window title) and personality dedupe dropped the twins' second Purrloin (same PID) in a real double.
+  Gen 5 `enemy` now follows the field (first one still up): `fight` reports "X est K.O., l'adversaire envoie Y".
+- TRAP: personalities repeat (a copied test Pokémon; trainers' identical Pokémon). Mine are keyed by battle number
+  = place in the team (`mine_ids`, `fight_pp_ids`; pid only as fallback). `fighters` = {0: team place of front()[0]}
+  so `fight`'s "mes PV" is the Pokémon in front (it was party[0], and duplicates read the last copy: 18 for 17).
+- Battle team screen (ram5.plist / team_screen, ds_layouts.PLIST5): heap block "b_plist_main.c" (size 0x2560, same in
+  White, FR Black, FR Black 2); data +0 -> what the battle asks (+0x1F mode: 2 after a K.O., no back; 0 POKéMON
+  command); cards from +4, 0x4C each (u32 Pokémon in the battle's team copy, species +4, HP +0x10, max HP +0x12;
+  pointer 0 ends; card byte +0x14 is not the level); +0x1E9A card touched (6 = back), +0x2180 1 = a card's page.
+  Touch: cards (64,24) (192,32) (64,72) (192,80) (64,120) (192,128); page's big button (128,70) = SHIFT (shows
+  IN BATTLE / CANNOT BATTLE when it can't); back (240,172), dim after a K.O. `fight`/`text`/`state` stop there with
+  Gen 4's battle_team / battle_team_page labels (before: A opened the K.O.'d card "CANNOT BATTLE" and looped 60 s).
 - Gen 4 (`ram4.Gen4Reader`, `play4.py`, `rom4.py`, offsets from pret pokeplatinum/pokeheartgold): field system found by
   shape (→ map-object manager → back); player, map, 4 terrain pieces 32×32 (bit 15 blocked, low byte kind), `busy`.
   HG/SS `LAYOUTS["hgss"]`, character 0x12C B. D/P differ from Pt by 3 offsets. Gen 4 loads only the 4 pieces toward the
@@ -820,6 +854,12 @@ Sky (European ROM):
   and froze the server).
 
 ### Maps, minimap, movement
+- Speeds measured (Emerald, 6 tiles, Route 110): walking 99 frames, running (`walk_run`: B held, a press per
+  step) 56, Mach Bike with today's per-step presses 104 (it never speeds up), Mach Bike held 37-46 but rolls on a
+  tile after the release. TRAP: holding a direction through a straight run (tried, reverted) gained nothing over
+  276 walks/gotos (+2 % frames: a wall waits 24 frames before giving up) and walked over map exits and scene
+  triggers the per-step walk takes. The template tells agents to stay on foot and ride only where a bike is
+  required (cycling road, mud slope, Acro rails and bumpy slopes, which goto rides).
 - full_map schema (all gens): rows, warps, exits, objects `{x,y,kind,facing,trainer?,thing?,what?}` (one 'N' each),
   colors, kinds, labels, player_icon, optional elev / bridges / acro / origin. `./g map` shows `!` (trainer not beaten),
   'H' Headbutt / 'C' Cut trees (blocked), a berry line, a "choses :" line; goto rows keep 'N'. TRAP: `server.peek`
@@ -894,6 +934,11 @@ Sky (European ROM):
   read twice. `walk`/`goto` say "interrompu".
 
 ### Battles, catching, balls
+- Failed escape (`run` in a wild battle still on after it): `Game.escape_note` appends "fuite REFUSÉE PAR LE JEU"
+  (agents took the game's "Fuite impossible!" for a guard of ours and retried with `force`), the two Speeds and
+  the next try's odds (`escape_chance`: Gen 1-2 mine × 32 / (theirs / 4 mod 256) + 30 × tries, sure past 255;
+  Gen 3-5 (mine × 128 / theirs + 30 × tries) mod 256; sure at equal or more Speed), tries counted per opponent
+  (`_run_tries`). Party Speed, not the battle-modified one: approximate. Not added when RUN could not be picked.
 - `owned` on opponents (`Game.mark_owned`); `ENEMY` lines end "déjà capturé" / "JAMAIS CAPTURÉ"; `./g state` lists every
   ENEMY.
 - The agent never gets the hidden part: `games.hide_foes` keeps what the battle screen shows (species, nick, dex, level,
@@ -1115,6 +1160,9 @@ Sky (European ROM):
   dev-copy tests.
 
 ## Open items
+
+- Gen 5 doubles are not flagged `double`: the first `fight` of a double-battle turn says "tour joué" after only
+  the first Pokémon's choice. Gen 5 triple / rotation / two-trainer battles: field reading not seen in a state.
 - Trainer party balls: Gen 2 never seen in a trainer battle, Gen 1 only in glitch ones; Gen 5 two-trainer / partner
   battles assumed (numbers 18..23); HG/SS one-trainer double not seen; DS games draw balls in battle order (front
   first), the panel in party order. Not verified live.

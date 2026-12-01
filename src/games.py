@@ -314,7 +314,9 @@ def _local_config():
     """dev.json (only in a development copy): its own port and frame mapping, so it never talks to
     the emulator of the main install."""
     try:
-        return json.loads((ROOT / "dev.json").read_text(encoding="utf-8"))
+        # (utf-8-sig: a BOM, as Notepad or PowerShell's utf8 write it, is skipped; without it a copy would fall
+        # back to the main install's port and frame mapping)
+        return json.loads((ROOT / "dev.json").read_text(encoding="utf-8-sig"))
     except (OSError, ValueError):
         return {}
 
@@ -469,11 +471,9 @@ def symbols(name):
         if m:
             out[m.group(3)] = (int(m.group(1), 16), int(m.group(2), 16))
     for want, others in ALIASES.items():
-        if want not in out:
-            for o in others:
-                if o in out:
-                    out[want] = out[o]
-                    break
+        o = next((o for o in others if o in out), None) if want not in out else None
+        if o is not None:
+            out[want] = out[o]
     return out
 
 

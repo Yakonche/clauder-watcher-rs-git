@@ -75,21 +75,29 @@ def hook_import(base, dll, func, target):
     while u32(d + 12):
         if ctypes.string_at(base + u32(d + 12)).lower() == dll.lower().encode():
             names, slots = base + (u32(d) or u32(d + 16)), base + u32(d + 16)
-            i = 0
-            while True:
-                v = ctypes.c_uint64.from_address(names + 8 * i).value
-                if not v:
-                    break
-                if not v >> 63 and ctypes.string_at(base + v + 2) == func.encode():  # (by name, after a 2-byte hint)
-                    slot, old = slots + 8 * i, ctypes.c_uint32()
-                    if not k32.VirtualProtect(slot, 8, 4, ctypes.byref(old)):  # PAGE_READWRITE
-                        return False
-                    ctypes.c_uint64.from_address(slot).value = target
-                    k32.VirtualProtect(slot, 8, old.value, ctypes.byref(old))
-                    return True
-                i += 1
+            hooked = _hook_thunk(k32, base, names, slots, func, target)
+            if hooked is not None:
+                return hooked
         d += 20
     return False
+
+
+def _hook_thunk(k32, base, names, slots, func, target):
+    """hook_import, one import descriptor (its name and address tables): True when `func`'s slot now holds
+    `target`, False when the slot could not be made writable, None when this descriptor does not import `func`."""
+    i = 0
+    while True:
+        v = ctypes.c_uint64.from_address(names + 8 * i).value
+        if not v:
+            return None
+        if not v >> 63 and ctypes.string_at(base + v + 2) == func.encode():  # (by name, after a 2-byte hint)
+            slot, old = slots + 8 * i, ctypes.c_uint32()
+            if not k32.VirtualProtect(slot, 8, 4, ctypes.byref(old)):  # PAGE_READWRITE
+                return False
+            ctypes.c_uint64.from_address(slot).value = target
+            k32.VirtualProtect(slot, 8, old.value, ctypes.byref(old))
+            return True
+        i += 1
 
 
 def hook_core_time(core_path, clock):

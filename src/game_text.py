@@ -1,0 +1,179 @@
+"""The Game's dialogue: ./g text (A through messages, quoting them), the screen's settling, Gen 3's text
+printers and scripts. A mixin of server.Game (moved out of server.py as it was)."""
+import ram
+from opreg import GAME
+
+
+class TextMixin:
+    def tiles(self):
+        return self.r.tiles()
+
+    def settle(self, quiet=20, max_frames=600):
+        """Tick until the tile buffer stops changing for `quiet` frames (Gen 3: until text stops printing)."""
+        if self.gen == 3:
+            self.tick(quiet)
+            self.wait_printing(max_frames)
+            return
+        # (the ▼ of a box waiting for A blinks every 16 frames (0xEE <-> the border or a blank): not a change, else
+        # every page of text waited the whole max_frames, 10 s; seen 2026-11-30 in Crystal)
+        same = lambda a, b: a == b or all(x == y or x == 0xEE or y == 0xEE for x, y in zip(a, b))  # noqa: E731
+        last, still = self.tiles(), 0
+        for _ in range(max_frames // 2):
+            self.tick(2)
+            cur = self.tiles()
+            still = still + 2 if same(cur, last) else 0
+            last = cur
+            if still >= quiet:
+                return
+
+    def has_text(self):
+        rows = self.r.screen_text()
+        # the bottom message box with something in it (short lines like "Okay..." count too)
+        box = rows[12].startswith("┌") and rows[17].startswith("└")
+        return ram.has_text(rows) or (box and sum(ch.isalnum() for r in rows[13:17] for ch in r[1:19]) >= 2)
+
+    @GAME.op("text", args=lambda c: (int(c.get("n", 20)),))
+    def advance_text(self, n):
+        """Press A through dialogue; the result also quotes what was said (the agent only sees the end)."""
+        self.said = []
+        res = self.advance_text3(n) if self.gen == 3 else self.advance_text12(n)
+        if self.gen == 3 and res.startswith("menu/choice visible"):
+            self.note_text(final=True)   # (the question above the menu: its printer has finished)
+        if self.said:
+            quote = " / ".join(self.said)
+            res += " | lu : " + (quote if len(quote) < 700 else "…" + quote[-700:])
+        return res
+
+    def note_text(self, final=False):
+        """Remember the dialogue lines on screen, once each, in order (for advance_text)."""
+        if self.gen == 3:
+            # active printers; finished ones too while their box waits for A (a message's last paragraph: a field
+            # script's message box (window 0), a PokéNav call) or a menu waits under them (`final`: its question)
+            call = "EXECUTEMATCHCALL" in self.r.active_tasks()
+            box = final or call or (self.r.callback2() == self.r.s("CB2_OVERWORLD") & ~1 and self.script_running())
+            texts = self.r.texts(finished=True) if final and not self.r.lay.get("static") else self.r.texts()
+            lines = [ln.strip() for window, active, text in texts
+                     if active or (box and (call or window == 0)) for ln in text.split("\n") if ln.strip()]
+        else:
+            rows, t = self.r.screen_text(), self.r.tiles()
+            # the message box: text on rows 14 and 16, between the borders (full charset: "'s" is one tile)
+            if not rows[12].startswith("┌"):
+                lines = []
+            elif self.r.jp:  # one char per tile, ゛/゜ taken from the row above
+                lines = [rows[r][1:19] for r in (14, 16)]
+            else:
+                lines = ["".join(self.r.chars.get(t[r * 20 + c], "·") for c in range(1, 19)) for r in (14, 16)]
+        for ln in lines:
+            if "│" in ln or "▶" in ln:  # a menu box (FIGHT/ITEM...), not dialogue
+                continue
+            ln = ln.replace("·", " ").strip(" ▼")
+            # Gen 3 keeps every line of a scrolling message in the printer: compare with all of them;
+            # Gen 1/2 only see the box, where battle messages repeat ("used TACKLE!")
+            seen = self.said if self.gen == 3 else self.said[-4:]
+            if sum(ch.isalnum() for ch in ln) < 2 or ln in seen:
+                continue
+            if self.said and ln.startswith(self.said[-1]):  # the same line, read while it was printing
+                self.said[-1] = ln
+            else:
+                self.said.append(ln)
+
+    def advance_text12(self, n):
+        """Press A through dialogue up to n times; stop at menus (cursor ▶) or when the box closes."""
+        # (Gen 2's PC box list has a sprite for its cursor: no ▶, but A there opens a Pokémon's menu)
+        menu = lambda: 0xED in self.tiles() or bool(getattr(self.r, "storage_cursor", lambda: None)())  # noqa: E731
+        for i in range(n):
+            self.settle()
+            self.note_text()
+            if menu():
+                return f"menu/choice visible after {i} presses"
+            if not self.has_text():
+                # may be a fade/transition between boxes: give it time before giving up
+                self.tick(120)
+                self.settle()
+                if menu():
+                    return f"menu/choice visible after {i} presses"
+                if not self.has_text():
+                    return f"no text after {i} presses"
+            self.press("a", hold=6, after=6)
+        self.settle()
+        return f"pressed A {n} times"
+
+    def wait_printing(self, max_frames=400):
+        """Until no text printer is still drawing characters (state 0 = handle char)."""
+        for _ in range(max_frames // 4):
+            if not self.r.text_printing():
+                return
+            self.tick(4)
+
+    def script_running(self):
+        try:  # Ruby / Sapphire: sScriptContext1Status
+            sym = "sScriptContext1Status" if self.r.lay.get("static") else "sGlobalScriptContextStatus"
+            v = self.r.bus.u8(self.r.s(sym))
+        except (KeyError, ValueError):
+            return False
+        return v in (0, 1)  # running / waiting (2 = shut down)
+
+    def waiting_text(self):
+        """A printer waits for A (active, not drawing), or a script runs with a message on screen (the
+        end of a message waits in the script). A script without message (clock, naming screen...) is
+        left alone: A there would answer for the player."""
+        if self.r.text_waiting():
+            return True
+        # Emerald's PokéNav calls (a trainer calls while the player walks): their printer is not kept, the
+        # call's task waits for A after each part, then closes the box
+        if self.gen == 3 and "EXECUTEMATCHCALL" in self.r.active_tasks():
+            return True
+        if self.gen == 3 and self.r.shop_message():   # (a Poké Mart's message on its goods screen: its task waits)
+            return True
+        on_field = self.r.callback2() == self.r.s("CB2_OVERWORLD") & ~1
+        return on_field and self.script_running() and self.r.message_box_visible()
+
+    def advance_text3(self, n):
+        for i in range(n):
+            self.wait_printing()
+            self.tick(6)
+            menu = self.r.menu()
+            if menu:
+                self.tick(6)   # (a yes / no ignores input its first 5 frames)
+                menu = self.r.menu() or menu
+                return f"menu/choice visible ({menu}) after {i} presses"
+            if self.r.in_battle() and not self.waiting_text():
+                self.await_battle_text()
+                menu = self.r.menu()
+                if menu:
+                    return f"menu/choice visible ({menu}) after {i} presses"
+            if not self.waiting_text() and not self.r.in_battle():
+                self.await_script_text()
+                self.wait_printing()
+                menu = self.r.menu()
+                if menu:
+                    self.tick(6)   # (a yes / no ignores input its first 5 frames)
+                    menu = self.r.menu() or menu
+                    return f"menu/choice visible ({menu}) after {i} presses"
+                if not self.waiting_text():
+                    return f"no text after {i} presses"
+            self.note_text()
+            self.press("a", hold=4, after=10)
+        self.wait_printing()
+        return f"pressed A {n} times"
+
+    def await_battle_text(self):
+        """advance_text3, in a battle with no text up: between battle messages the action menu shows up a few frames
+        after the text (an A pressed then would pick FIGHT for the player): up to 30 × 4 frames for a text or a menu."""
+        for _ in range(30):
+            self.tick(4)
+            if self.waiting_text() or self.r.menu():
+                break
+
+    def await_script_text(self):
+        """advance_text3, no text up out of battle: a transition between two messages, or a cutscene (someone walks
+        up): while a script runs, up to 6 s for the next message or menu; then a Waterfall climb's end."""
+        for _ in range(36):
+            self.tick(10)
+            if self.waiting_text() or self.r.menu() or not (self.script_running() or _ < 9):
+                break
+        # Waterfall: the script has ended, the climb goes on (~40 frames a tile)
+        for _ in range(300):
+            if not (self.gen == 3 and "USEWATERFALL" in " ".join(self.r.active_tasks())):
+                break
+            self.tick(4)

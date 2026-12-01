@@ -21,7 +21,9 @@ Where the state is (pokeemerald / pokeruby contest.c, the struct layouts checked
 """
 import ram3
 import games
+import menus
 
+MOVES = menus.Menu(4)   # the contest's move list (menus.Menu: up / down)
 CATS = ["SANG-FROID", "BEAUTÉ", "GRÂCE", "INTELLIGENCE", "ROBUSTESSE"]   # (cool, beauty, cute, smart, tough: French words)
 RANKS = ["NORMAL", "SUPER", "HYPER", "MASTER"]
 RIBBON_RANKS = ["", "NORMAL", "SUPER", "HYPER", "MASTER"]
@@ -307,23 +309,29 @@ class Contest:
             acc = 0.0
             for m in moves:
                 e, c = self.move_data(m)[:2]
-                jam = self.effects()[e][2]
-                if e in (8, 10, 12, 14):   # (the one just before it)
-                    acc += (40 if e == 14 else jam) if right_after else 0
-                elif e in (9, 11, 13, E_SKIP_TURN, 17):
-                    acc += jam
-                elif e == 15:
-                    acc += 20
-                elif e == 19:
-                    acc += 40 if c == cat else 10
-                elif 20 <= e <= 24:
-                    acc += 40 if e - 20 == cat else 10
-                elif e == 28:
-                    acc += 40 if me["condition"] > 0 else 10
-                elif e == 45:
-                    acc += 15
+                acc += self.startle_points(e, c, self.effects()[e][2], cat, right_after, me)
             total += acc / len(moves) if moves else 0
         return total
+
+    @staticmethod
+    def startle_points(e, c, jam, cat, right_after, me):
+        """incoming: the startle (points) one move (effect e, category c, its jam) of a contestant after the player
+        inflicts on the player's appeal of category cat (right_after: it appeals just after the player)."""
+        if e in (8, 10, 12, 14):   # (the one just before it)
+            return (40 if e == 14 else jam) if right_after else 0
+        if e in (9, 11, 13, E_SKIP_TURN, 17):
+            return jam
+        if e == 15:
+            return 20
+        if e == 19:
+            return 40 if c == cat else 10
+        if 20 <= e <= 24:
+            return 40 if e - 20 == cat else 10
+        if e == 28:
+            return 40 if me["condition"] > 0 else 10
+        if e == 45:
+            return 15
+        return 0
 
     def value(self, mid, ctx, moves):
         """The estimated worth of a move this turn (appeal points for the player, plus a share of what it takes from
@@ -331,35 +339,14 @@ class Contest:
         eff, cat = self.move_data(mid)[:2]
         appeal, jam = self.effects()[eff][1:] if eff < len(self.effects()) else (0, 0)
         me = ctx["st"][ctx["p"]]
-        pos, prev, nxt = ctx["pos"], ctx["prev"], ctx["next"]
+        nxt = ctx["next"]
         left = 4 - ctx["turn"]   # (turns after this one)
         why = []
-        v = float(appeal)
         lead = me["total"]
 
         def weight(i):   # (what a rival close to or ahead of the player gets or loses counts more)
             return 0.5 if ctx["st"][i]["total"] >= lead - 20 else 0.25
-        if eff == 29 and pos == 0:
-            v += 2 * appeal
-            why.append("passe en premier")
-        elif eff == 30 and pos == ctx["last_pos"]:
-            v += 2 * appeal
-            why.append("passe en dernier")
-        elif eff == 33:
-            v = [10, 20, 40, 60][min(pos, 3)]
-        elif eff == 34:
-            v = 31
-        elif eff == 31:
-            v += 20 * len(prev)
-        elif eff == 32 and prev:
-            v += 20
-        elif eff in (35, 36) and prev:   # (the one before: the share of its moves of this category)
-            same = self.cat_share(prev[-1], cat)
-            v += 2 * appeal * (same if eff == 35 else 1 - same)
-        elif eff == E_GOOD_CONDITION:
-            v += 2 * max(me["condition"], 0)
-        elif eff == 46:
-            v = [10, 20, 30, 50, 60][min(ctx["applause"], 4)]
+        v = self.base_value(eff, cat, appeal, ctx, why)
         # repeating last turn's move bores the judge (-2 hearts, more each time) and excites nobody
         repeat = mid == me["prev"] and eff != E_REPEATABLE
         if repeat:
@@ -402,35 +389,69 @@ class Contest:
         if eff == E_DONT_EXCITE:
             v += 4 * len(nxt)
         # what it takes from the others: their appeal this turn (startle) or later (condition, nervousness)
-        targets = []
-        if eff in (8, 10, 12, 14) and prev:
-            targets = [(prev[-1], 40 if eff == 14 else jam)]
-        elif eff in (9, 11, 13, E_SKIP_TURN):
-            targets = [(i, jam) for i in prev]
-        elif eff == 15:
-            targets = [(i, 20) for i in prev]
-        elif eff == 17:
-            targets = [(i, 40 if ctx["st"][i]["attention"] else jam) for i in prev]
-        elif eff == 19:   # (40 on an appeal of the same category, else 10)
-            targets = [(i, jam + 30 * self.cat_share(i, cat)) for i in prev]
-        elif 20 <= eff <= 24:
-            targets = [(i, jam + 30 * self.cat_share(i, eff - 20)) for i in prev]
-        elif eff == 28:
-            targets = [(i, 40 if ctx["st"][i]["condition"] > 0 else jam) for i in prev]
-        elif eff == 45:
-            targets = [(i, 15) for i in prev]
-        elif eff == 16:
-            targets = [(i, 10) for i in prev if ctx["st"][i]["attention"]]
-        elif eff == 27:
-            targets = [(i, 5 * left) for i in prev if ctx["st"][i]["condition"] > 0]
-        elif eff in (25, 26):
-            after = nxt[:1] if eff == 25 else nxt
-            targets = [(i, 25 * (0.35 if eff == 25 else 0.25)) for i in after]
+        targets = self.move_targets(eff, cat, jam, ctx, left)
         taken = sum(0.8 * j * weight(i) for i, j in targets)
         if taken:
             v += taken
             why.append(f"gêne {len(targets)}")
         return v, why
+
+    def base_value(self, eff, cat, appeal, ctx, why):
+        """value's start: the move's appeal as its effect changes it from the order, the turn, the crowd (a reason
+        added to why)."""
+        me, pos, prev = ctx["st"][ctx["p"]], ctx["pos"], ctx["prev"]
+        v = float(appeal)
+        if eff == 29 and pos == 0:
+            why.append("passe en premier")
+            return v + 2 * appeal
+        if eff == 30 and pos == ctx["last_pos"]:
+            why.append("passe en dernier")
+            return v + 2 * appeal
+        if eff == 33:
+            return [10, 20, 40, 60][min(pos, 3)]
+        if eff == 34:
+            return 31
+        if eff == 31:
+            return v + 20 * len(prev)
+        if eff == 32 and prev:
+            return v + 20
+        if eff in (35, 36) and prev:   # (the one before: the share of its moves of this category)
+            same = self.cat_share(prev[-1], cat)
+            return v + 2 * appeal * (same if eff == 35 else 1 - same)
+        if eff == E_GOOD_CONDITION:
+            return v + 2 * max(me["condition"], 0)
+        if eff == 46:
+            return [10, 20, 30, 50, 60][min(ctx["applause"], 4)]
+        return v
+
+    def move_targets(self, eff, cat, jam, ctx, left):
+        """value: whom the move hurts and how much (points): their appeal this turn (startle) or later (condition,
+        nervousness), [(contestant, points)]."""
+        prev, nxt = ctx["prev"], ctx["next"]
+        if eff in (8, 10, 12, 14) and prev:
+            return [(prev[-1], 40 if eff == 14 else jam)]
+        if eff in (9, 11, 13, E_SKIP_TURN):
+            return [(i, jam) for i in prev]
+        if eff == 15:
+            return [(i, 20) for i in prev]
+        if eff == 17:
+            return [(i, 40 if ctx["st"][i]["attention"] else jam) for i in prev]
+        if eff == 19:   # (40 on an appeal of the same category, else 10)
+            return [(i, jam + 30 * self.cat_share(i, cat)) for i in prev]
+        if 20 <= eff <= 24:
+            return [(i, jam + 30 * self.cat_share(i, eff - 20)) for i in prev]
+        if eff == 28:
+            return [(i, 40 if ctx["st"][i]["condition"] > 0 else jam) for i in prev]
+        if eff == 45:
+            return [(i, 15) for i in prev]
+        if eff == 16:
+            return [(i, 10) for i in prev if ctx["st"][i]["attention"]]
+        if eff == 27:
+            return [(i, 5 * left) for i in prev if ctx["st"][i]["condition"] > 0]
+        if eff in (25, 26):
+            after = nxt[:1] if eff == 25 else nxt
+            return [(i, 25 * (0.35 if eff == 25 else 0.25)) for i in after]
+        return []
 
     def later(self, prev, mid, cat):
         """A move's rough worth on a later turn, whose order and crowd are not known yet: its appeal (the ones that
@@ -483,12 +504,8 @@ class Contest:
         there."""
         g = self.g
         g.tick(6)   # (the list may ignore the first frames)
-        for _ in range(10):
-            cur = self.b.u8(self.contest_base())
-            if cur == k:
-                break
-            self.tap("down" if k > cur else "up", after=6)
-        else:
+        if not menus.drive(lambda: self.b.u8(self.contest_base()), lambda key: self.tap(key, after=6), k, menu=MOVES,
+                           tries=10):
             return False
         self.tap("a")
         return True
@@ -529,23 +546,31 @@ class Contest:
                     said.append(f"tour {k + 1} : le curseur ne va pas sur {self.move_name(mid)} (regarde l'image)")
                     return False
                 turn = {"turn": k, "move": mid, "why": why, "ctx": ctx, "st": ctx["st"], "lost": False}
-                for _ in range(60):   # (the list closes)
-                    if self.code(TASKS["select"]) not in self.tasks():
-                        break
-                    g.tick(1)
+                self.wait_list_closed()
                 continue
             if f % 12 == 0 and ts & a_tasks:   # (never in the move list: an A there picks a move)
                 self.tap("a", after=2)
                 continue
             if turn and f % 8 == 0:
-                me = self.status(turn["ctx"]["p"])
-                if me["move"] == turn["move"]:   # (its appeals as they come; the last read is the turn's result)
-                    turn["st"] = [self.status(i) for i in range(4)]
-                elif not me["move"] and me["skipped"]:   # (too nervous: the move dropped, the turn lost)
-                    turn["lost"] = True
+                self.follow_turn(turn)
             g.tick(1)
         said.append("le concours dure plus que prévu : arrêté (regarde l'image)")
         return False
+
+    def wait_list_closed(self):
+        """appeals: up to 60 frames for the move list to close once a move is picked."""
+        for _ in range(60):
+            if self.code(TASKS["select"]) not in self.tasks():
+                return
+            self.g.tick(1)
+
+    def follow_turn(self, turn):
+        """appeals: the player's turn as its appeals come (the statuses: the last read is the turn's result), or lost."""
+        me = self.status(turn["ctx"]["p"])
+        if me["move"] == turn["move"]:   # (its appeals as they come; the last read is the turn's result)
+            turn["st"] = [self.status(i) for i in range(4)]
+        elif not me["move"] and me["skipped"]:   # (too nervous: the move dropped, the turn lost)
+            turn["lost"] = True
 
     def turn_line(self, turn, totals):
         st, p = turn["st"], turn["ctx"]["p"]
@@ -568,28 +593,40 @@ class Contest:
             if w == "results":
                 return "results"
             on_field = self.r.callback2() == self.r.s("CB2_OVERWORLD") & ~1
-            if on_field:
-                for _ in range(15):   # (just warped onto the stage: its script starts a moment later)
-                    if g.script_running() or g.waiting_text():
-                        break
-                    g.tick(10)
-                else:
-                    return "end"
-                res = g.advance_text(20)
-                if res.startswith("menu/choice") and self.r.callback2() == self.r.s("CB2_OVERWORLD") & ~1:
-                    return "menu"   # (not the results screen the script opened: the reader sees a stale menu there)
-                if not g.waiting_text():
-                    g.tick(30)   # (someone walks, the screen fades: wait for the next part)
-            else:   # (a fade, a warp, the painting: A once in a while)
-                for f in range(240):
-                    if self.where() in ("select", "contest", "results"):
-                        break
-                    if self.r.callback2() == self.r.s("CB2_OVERWORLD") & ~1:
-                        break
-                    if f % 60 == 59 and not until_contest:
-                        self.tap("a")
-                    g.tick(1)
+            if not on_field:   # (a fade, a warp, the painting: A once in a while)
+                self.fade_wait(until_contest)
+                continue
+            if not self.script_starts():
+                return "end"
+            res = g.advance_text(20)
+            if res.startswith("menu/choice") and self.r.callback2() == self.r.s("CB2_OVERWORLD") & ~1:
+                return "menu"   # (not the results screen the script opened: the reader sees a stale menu there)
+            if not g.waiting_text():
+                g.tick(30)   # (someone walks, the screen fades: wait for the next part)
         return "lost"
+
+    def script_starts(self):
+        """stage_text on the field: up to 150 frames for the stage's script (or a text) to run (just warped onto the
+        stage: its script starts a moment later). False when none does."""
+        g = self.g
+        for _ in range(15):
+            if g.script_running() or g.waiting_text():
+                return True
+            g.tick(10)
+        return False
+
+    def fade_wait(self, until_contest):
+        """stage_text off the field (a fade, a warp, the painting): up to 240 frames until the contest screen, the
+        results or the field, A once in a while (not before the contest)."""
+        g = self.g
+        for f in range(240):
+            if self.where() in ("select", "contest", "results"):
+                return
+            if self.r.callback2() == self.r.s("CB2_OVERWORLD") & ~1:
+                return
+            if f % 60 == 59 and not until_contest:
+                self.tap("a")
+            g.tick(1)
 
     def results(self):
         """The results screen (preliminary, appeals, winner): A once in a while until it closes. False if it stays."""
@@ -636,29 +673,8 @@ class Contest:
         cat, rank = self.category(), self.rank()
         ranking = None
         for _ in range(8):
-            where = self.where()
-            if where in ("select", "contest"):
-                ok = self.appeals(said)
-                ranking = self.standings()
-                if not ok:
-                    break
-            elif where == "results":
-                ranking = ranking or self.standings()   # (the command started on the results screen)
-                if not self.results():
-                    said.append("l'écran des résultats ne se ferme pas (regarde l'image)")
-                    break
-            elif where == "stage" or (ranking and self.r.callback2() != self.r.s("CB2_OVERWORLD") & ~1):
-                why = self.stage_text(until_contest=ranking is None)
-                if why == "menu":
-                    said.append("une question est affichée (regarde l'image ; ./g text / press)")
-                    break
-                if why in ("end", "lost"):
-                    break
-            elif ranking:   # (back in the lobby: the script may still talk)
-                if (g.script_running() or g.waiting_text()) and g.advance_text(20).startswith("menu/choice"):
-                    said.append("une question est affichée (regarde l'image)")
-                break
-            else:
+            ranking, stop = self.run_step(self.where(), said, ranking)
+            if stop:
                 break
         head = f"concours {CATS[cat]} rang {RANKS[rank]}"
         if ranking is None:
@@ -675,6 +691,30 @@ class Contest:
         where = self.where()
         out.append("retour au hall" if not where else "le concours n'est pas fini à l'écran (regarde l'image)")
         return " ; ".join(out)
+
+    def run_step(self, where, said, ranking):
+        """run: one part of the contest from where the game is (the appeals, the results screen, the stage's script,
+        the lobby): (the ranking once read, True to stop there). Lines added to said."""
+        g = self.g
+        if where in ("select", "contest"):
+            ok = self.appeals(said)
+            return self.standings(), not ok
+        if where == "results":
+            ranking = ranking or self.standings()   # (the command started on the results screen)
+            if not self.results():
+                said.append("l'écran des résultats ne se ferme pas (regarde l'image)")
+                return ranking, True
+            return ranking, False
+        if where == "stage" or (ranking and self.r.callback2() != self.r.s("CB2_OVERWORLD") & ~1):
+            why = self.stage_text(until_contest=ranking is None)
+            if why == "menu":
+                said.append("une question est affichée (regarde l'image ; ./g text / press)")
+                return ranking, True
+            return ranking, why in ("end", "lost")
+        if ranking:   # (back in the lobby: the script may still talk)
+            if (g.script_running() or g.waiting_text()) and g.advance_text(20).startswith("menu/choice"):
+                said.append("une question est affichée (regarde l'image)")
+        return ranking, True
 
     # the read-only view ------------------------------------------------------------------------
     def view(self):

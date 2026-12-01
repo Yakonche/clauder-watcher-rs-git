@@ -514,58 +514,7 @@ pub fn draw(ui: &mut egui::Ui, g: &Value, lang: &str, fold: &mut Fold, anim: boo
             y += box_bottom;
         }
         let (area, _) = ui.allocate_exact_size(vec2(w, y.max(1.0)), egui::Sense::hover());
-        // the frame, around where the boxed cards are now (it follows them while they slide)
-        let boxed: Vec<_> = items.iter().zip(&layout).filter(|(it, _)| it.3).map(|(_, l)| *l).collect();
-        if let (Some(top), Some(bottom)) = (
-            boxed.iter().map(|l| l.0).reduce(f32::min),
-            boxed.iter().map(|l| l.0 + l.1).reduce(f32::max),
-        ) {
-            let frame = Rect::from_min_max(
-                pos2(area.left() + 2.0, area.top() + top - box_top + 6.0 * s),
-                pos2(area.right() - 2.0, area.top() + bottom + box_bottom - 2.0 * s),
-            );
-            let p = ui.painter().with_clip_rect(ui.clip_rect());
-            p.rect_stroke(frame, 12.0 * s, Stroke::new(1.5, BATTLE_EDGE), StrokeKind::Inside);
-            let galley = p.layout_no_wrap(battle_title.clone(), bold(13.0 * s), col::RED);
-            let at = pos2(frame.left() + 16.0 * s, frame.top() - galley.size().y / 2.0);
-            p.rect_filled(Rect::from_min_size(at - vec2(5.0, 0.0), galley.size() + vec2(10.0, 0.0)), 0.0, col::BG);
-            let title_end = at.x + galley.size().x;
-            p.galley(at, galley, col::RED);
-            // a trainer's battle: one ball per Pokémon of his party, as the game shows them (grey: K.O.)
-            let foe_balls: Vec<&str> = if g["battle"].as_i64() == Some(2) {
-                g["foe_party"].as_array().map(|a| a.iter().filter_map(Value::as_str).collect()).unwrap_or_default()
-            } else {
-                Vec::new()
-            };
-            if !foe_balls.is_empty() {
-                let (r, step) = (5.5 * s, 15.0 * s);
-                let x0 = title_end + 10.0 * s;
-                // (its background joins the title's, so the frame's line does not show between them)
-                let row = Rect::from_min_max(pos2(title_end + 5.0, frame.top() - r - 2.0 * s),
-                                             pos2(x0 + step * foe_balls.len() as f32, frame.top() + r + 2.0 * s));
-                p.rect_filled(row, 0.0, col::BG);
-                for (k, state) in foe_balls.iter().enumerate() {
-                    party_ball(&p, pos2(x0 + r + step * k as f32, frame.top()), r, state);
-                }
-                let ko = foe_balls.iter().filter(|b| **b == "ko").count();
-                let n = foe_balls.len();
-                ui.interact(row, egui::Id::new("foe-balls"), egui::Sense::hover()).on_hover_text(match lang {
-                    "en" => format!("the trainer's team: {n} Pokémon, {ko} fainted"),
-                    "jp" => format!("あいての てもち: {n}ひき（ひんし {ko}）"),
-                    _ => format!("l'équipe du dresseur : {n} Pokémon, {ko} K.O."),
-                });
-            }
-            // the VS line, halfway between the opponent's last card and the team's first (as they are now)
-            let side = |foe: bool| items.iter().zip(&layout).filter(move |(it, _)| it.3 && it.2.is_some() == foe).map(|(_, l)| *l);
-            if let (Some(foe_end), Some(team_top)) = (side(true).map(|l| l.0 + l.1).reduce(f32::max), side(false).map(|l| l.0).reduce(f32::min)) {
-                let ly = area.top() + (foe_end + team_top) / 2.0;
-                p.line_segment([pos2(frame.left() + 14.0 * s, ly), pos2(frame.right() - 14.0 * s, ly)], Stroke::new(1.5, VS_LINE));
-                let vs = p.layout_no_wrap("VS".into(), bold(14.0 * s), col::GOLD);
-                let at = pos2(frame.center().x - vs.size().x / 2.0, ly - vs.size().y / 2.0);
-                p.rect_filled(Rect::from_min_size(at - vec2(8.0, 0.0), vs.size() + vec2(16.0, 0.0)), 0.0, col::BG);
-                p.galley(at, vs, col::GOLD);
-            }
-        }
+        battle_frame(ui, g, lang, s, area, &items, &layout, (box_top, box_bottom), &battle_title);
         for ((key, mon, enemy, _), (cy, ch, cin)) in items.iter().zip(layout) {
             let box_ = Rect::from_min_size(pos2(area.left() + 6.0 + cin, area.top() + cy), vec2(w - 12.0 - 2.0 * cin, ch));
             let resp = ui.interact(box_, egui::Id::new(("card", key)), egui::Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand);
@@ -579,6 +528,80 @@ pub fn draw(ui: &mut egui::Ui, g: &Value, lang: &str, fold: &mut Fold, anim: boo
                 ball_rows(&Pen { p: &p }, box_, balls_of(key), s, lang);
             }
         }
+    });
+}
+
+/// The battle box's frame, around where the boxed cards are now (it follows them while they slide): its title, a
+/// trainer's party balls, the VS line. `items` and `layout` as `draw` lays the cards out; `(box_top, box_bottom)`
+/// the box's margins above and below its cards.
+#[allow(clippy::too_many_arguments)]
+fn battle_frame(
+    ui: &egui::Ui,
+    g: &Value,
+    lang: &str,
+    s: f32,
+    area: Rect,
+    items: &[(String, &Value, Option<&str>, bool)],
+    layout: &[(f32, f32, f32)],
+    (box_top, box_bottom): (f32, f32),
+    battle_title: &str,
+) {
+    let boxed: Vec<_> = items.iter().zip(layout).filter(|(it, _)| it.3).map(|(_, l)| *l).collect();
+    let (Some(top), Some(bottom)) = (
+        boxed.iter().map(|l| l.0).reduce(f32::min),
+        boxed.iter().map(|l| l.0 + l.1).reduce(f32::max),
+    ) else {
+        return;
+    };
+    let frame = Rect::from_min_max(
+        pos2(area.left() + 2.0, area.top() + top - box_top + 6.0 * s),
+        pos2(area.right() - 2.0, area.top() + bottom + box_bottom - 2.0 * s),
+    );
+    let p = ui.painter().with_clip_rect(ui.clip_rect());
+    p.rect_stroke(frame, 12.0 * s, Stroke::new(1.5, BATTLE_EDGE), StrokeKind::Inside);
+    let galley = p.layout_no_wrap(battle_title.to_string(), bold(13.0 * s), col::RED);
+    let at = pos2(frame.left() + 16.0 * s, frame.top() - galley.size().y / 2.0);
+    p.rect_filled(Rect::from_min_size(at - vec2(5.0, 0.0), galley.size() + vec2(10.0, 0.0)), 0.0, col::BG);
+    let title_end = at.x + galley.size().x;
+    p.galley(at, galley, col::RED);
+    foe_party_balls(ui, &p, g, lang, s, frame, title_end);
+    // the VS line, halfway between the opponent's last card and the team's first (as they are now)
+    let side = |foe: bool| items.iter().zip(layout).filter(move |(it, _)| it.3 && it.2.is_some() == foe).map(|(_, l)| *l);
+    if let (Some(foe_end), Some(team_top)) = (side(true).map(|l| l.0 + l.1).reduce(f32::max), side(false).map(|l| l.0).reduce(f32::min)) {
+        let ly = area.top() + (foe_end + team_top) / 2.0;
+        p.line_segment([pos2(frame.left() + 14.0 * s, ly), pos2(frame.right() - 14.0 * s, ly)], Stroke::new(1.5, VS_LINE));
+        let vs = p.layout_no_wrap("VS".into(), bold(14.0 * s), col::GOLD);
+        let at = pos2(frame.center().x - vs.size().x / 2.0, ly - vs.size().y / 2.0);
+        p.rect_filled(Rect::from_min_size(at - vec2(8.0, 0.0), vs.size() + vec2(16.0, 0.0)), 0.0, col::BG);
+        p.galley(at, vs, col::GOLD);
+    }
+}
+
+/// A trainer's battle: one ball per Pokémon of his party after the battle box's title (ending at `title_end` on the
+/// frame's top line), as the game shows them (grey: K.O.).
+fn foe_party_balls(ui: &egui::Ui, p: &Painter, g: &Value, lang: &str, s: f32, frame: Rect, title_end: f32) {
+    let foe_balls: Vec<&str> = if g["battle"].as_i64() == Some(2) {
+        g["foe_party"].as_array().map(|a| a.iter().filter_map(Value::as_str).collect()).unwrap_or_default()
+    } else {
+        Vec::new()
+    };
+    if foe_balls.is_empty() {
+        return;
+    }
+    let (r, step) = (5.5 * s, 15.0 * s);
+    let x0 = title_end + 10.0 * s;
+    // (its background joins the title's, so the frame's line does not show between them)
+    let row = Rect::from_min_max(pos2(title_end + 5.0, frame.top() - r - 2.0 * s), pos2(x0 + step * foe_balls.len() as f32, frame.top() + r + 2.0 * s));
+    p.rect_filled(row, 0.0, col::BG);
+    for (k, state) in foe_balls.iter().enumerate() {
+        party_ball(p, pos2(x0 + r + step * k as f32, frame.top()), r, state);
+    }
+    let ko = foe_balls.iter().filter(|b| **b == "ko").count();
+    let n = foe_balls.len();
+    ui.interact(row, egui::Id::new("foe-balls"), egui::Sense::hover()).on_hover_text(match lang {
+        "en" => format!("the trainer's team: {n} Pokémon, {ko} fainted"),
+        "jp" => format!("あいての てもち: {n}ひき（ひんし {ko}）"),
+        _ => format!("l'équipe du dresseur : {n} Pokémon, {ko} K.O."),
     });
 }
 
@@ -661,23 +684,7 @@ fn ball_rows(pen: &Pen, box_: Rect, balls: &[Value], s: f32, lang: &str) {
         x += pen.text(x, y, txt("name"), f_small.clone(), if pick { col::GOLD } else { col::TEXT }) + 5.0;
         x += pen.text(x, y, &format!("x{}", b["qty"].as_i64().unwrap_or(0)), f_small.clone(), DIM) + 10.0 * s;
         // the chance first measured, then drawn last over whatever of the note runs that far
-        let (value, colour) = if master {
-            let ok = b["allowed"].as_bool() == Some(true);
-            let label = if ok {
-                tr(lang, "capture sûre", "sure catch", "かならず つかまる")
-            } else {
-                tr(lang, "gardée : légendaires", "kept for legendaries", "でんせつ ようにとっておく")
-            };
-            (label.to_string(), if ok { col::GOLD } else { DIM })
-        } else {
-            match b["chance"].as_f64() {
-                Some(c) => {
-                    let pct = if c >= 0.995 { "100".to_string() } else if c < 0.005 { "<1".to_string() } else { format!("{}", (c * 100.0).round() as i64) };
-                    (if lang == "fr" { format!("{pct} %") } else { format!("{pct}%") }, hp_colour(c as f32))
-                }
-                None => ("?".to_string(), DIM),
-            }
-        };
+        let (value, colour) = ball_chance(b, master, lang);
         if !master {
             let strong = txt("mult") != "×1" && !txt("mult").is_empty();
             x += pen.text(x, y, txt("mult"), f_small.clone(), if strong { col::TEXT } else { DIM }) + 6.0;
@@ -686,6 +693,27 @@ fn ball_rows(pen: &Pen, box_: Rect, balls: &[Value], s: f32, lang: &str) {
         let vw = pen.width(&value, f_small.clone());
         pen.p.rect_filled(Rect::from_min_max(pos2(right - vw - 8.0, y - row / 2.0), pos2(right + 2.0, y + row / 2.0)), 0.0, ENEMY_CARD);
         pen.text_right(right, y, &value, f_small.clone(), colour);
+    }
+}
+
+/// A ball row's right column and its colour: the Master Ball's sure catch (or kept for legendaries), else the
+/// chance of capture per throw.
+fn ball_chance(b: &Value, master: bool, lang: &str) -> (String, Color32) {
+    if master {
+        let ok = b["allowed"].as_bool() == Some(true);
+        let label = if ok {
+            tr(lang, "capture sûre", "sure catch", "かならず つかまる")
+        } else {
+            tr(lang, "gardée : légendaires", "kept for legendaries", "でんせつ ようにとっておく")
+        };
+        return (label.to_string(), if ok { col::GOLD } else { DIM });
+    }
+    match b["chance"].as_f64() {
+        Some(c) => {
+            let pct = if c >= 0.995 { "100".to_string() } else if c < 0.005 { "<1".to_string() } else { format!("{}", (c * 100.0).round() as i64) };
+            (if lang == "fr" { format!("{pct} %") } else { format!("{pct}%") }, hp_colour(c as f32))
+        }
+        None => ("?".to_string(), DIM),
     }
 }
 

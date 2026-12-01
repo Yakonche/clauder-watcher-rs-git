@@ -116,28 +116,9 @@ impl SpmModel {
                 // ModelProto.pieces
                 (1, Value::Bytes(bytes)) => model.pieces.push(Self::piece(bytes)?),
                 // ModelProto.trainer_spec
-                (2, Value::Bytes(bytes)) => {
-                    let mut reader = Reader::new(bytes);
-                    while !reader.is_empty() {
-                        match reader.next_field()? {
-                            // TrainerSpec.byte_fallback
-                            (35, Value::Varint(v)) => model.byte_fallback = v != 0,
-                            // TrainerSpec.unk_id
-                            (40, Value::Varint(v)) => model.unk_id = v as i64,
-                            _ => {}
-                        }
-                    }
-                }
+                (2, Value::Bytes(bytes)) => model.trainer_spec(bytes)?,
                 // ModelProto.normalizer_spec
-                (3, Value::Bytes(bytes)) => {
-                    let mut reader = Reader::new(bytes);
-                    while !reader.is_empty() {
-                        // NormalizerSpec.precompiled_charsmap
-                        if let (2, Value::Bytes(bytes)) = reader.next_field()? {
-                            model.precompiled_charsmap = bytes.to_vec()
-                        }
-                    }
-                }
+                (3, Value::Bytes(bytes)) => model.normalizer_spec(bytes)?,
                 _ => {}
             }
         }
@@ -145,6 +126,33 @@ impl SpmModel {
             bail!("no sentencepiece pieces found")
         }
         Ok(model)
+    }
+
+    /// `ModelProto.trainer_spec`. We only need byte_fallback and unk_id here.
+    fn trainer_spec(&mut self, bytes: &[u8]) -> Result<()> {
+        let mut reader = Reader::new(bytes);
+        while !reader.is_empty() {
+            match reader.next_field()? {
+                // TrainerSpec.byte_fallback
+                (35, Value::Varint(v)) => self.byte_fallback = v != 0,
+                // TrainerSpec.unk_id
+                (40, Value::Varint(v)) => self.unk_id = v as i64,
+                _ => {}
+            }
+        }
+        Ok(())
+    }
+
+    /// `ModelProto.normalizer_spec`. We only need the precompiled charsmap here.
+    fn normalizer_spec(&mut self, bytes: &[u8]) -> Result<()> {
+        let mut reader = Reader::new(bytes);
+        while !reader.is_empty() {
+            // NormalizerSpec.precompiled_charsmap
+            if let (2, Value::Bytes(bytes)) = reader.next_field()? {
+                self.precompiled_charsmap = bytes.to_vec()
+            }
+        }
+        Ok(())
     }
 
     /// `ModelProto.SentencePiece`. We only need the piece and score here.

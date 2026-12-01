@@ -240,89 +240,11 @@ pub fn view(ui: &mut egui::Ui, g: &Value, lang: &str, st: &mut DexState, icon: I
     let mut hover: Option<(u16, u16, Known)> = None;
     let mut test_at = None;
     let ppp = ui.ctx().pixels_per_point();
-    let order = &list.order;
+    let sheet = Sheet { book, order: &list.order, known: &known, number: &number, lang, width, ppp };
     if st.list {
-        let row_h = (fonts::px(SIDE) + 12.0).max(28.0);
-        let num_w = ui.fonts(|f| f.layout_no_wrap("000".into(), small.clone(), Color32::WHITE).size().x);
-        egui::ScrollArea::vertical().id_salt("dex-list").auto_shrink([false, false]).show_rows(ui, row_h, order.len(), |ui, rows| {
-            for i in rows {
-                let n = order[i];
-                let k = known(n);
-                let (rect, resp) = ui.allocate_exact_size(vec2(width, row_h), Sense::hover());
-                let pt = ui.painter();
-                if resp.hovered() {
-                    pt.rect_filled(rect, 5.0, HOVER);
-                    hover = Some((number(i, n), n, k));
-                } else if i % 2 == 1 {
-                    pt.rect_filled(rect, 5.0, STRIPE);
-                }
-                let y = rect.center().y;
-                let c = if k == Known::Unknown { col::TIME } else { col::GREY };
-                pt.text(pos2(rect.left() + 8.0, y), Align2::LEFT_CENTER, format!("{:03}", number(i, n)), small.clone(), c);
-                let side = row_h - 4.0;
-                let slot = Rect::from_min_size(pos2(rect.left() + 16.0 + num_w, rect.top() + 2.0), vec2(side * 1.2, side));
-                species_icon(pt, slot, icon(&book.icon_path(n)), k, ppp);
-                let (name, c) = match k {
-                    Known::Unknown => ("?????", col::TIME),
-                    Known::Seen => (book.name(n, lang), col::GREY),
-                    Known::Caught => (book.name(n, lang), col::LIGHT),
-                };
-                pt.text(pos2(slot.right() + 10.0, y), Align2::LEFT_CENTER, name, font.clone(), c);
-                match k {
-                    Known::Caught => ball(pt, pos2(rect.right() - 16.0, y), 6.0),
-                    Known::Seen => {
-                        pt.text(pos2(rect.right() - 8.0, y), Align2::RIGHT_CENTER, word("vu", "seen", "みた"), small.clone(), col::DIM);
-                    }
-                    Known::Unknown => {}
-                }
-            }
-        });
+        sheet.list_view(ui, &mut hover, icon);
     } else {
-        // tiles: as many columns as fit, all the same width; one row of tiles per `show_rows` row
-        let gap = 4.0;
-        let cols = (((width + gap) / (50.0 + gap)).floor() as usize).max(1);
-        let tile_w = ((width - gap * (cols - 1) as f32) / cols as f32).floor();
-        let num_h = fonts::px(SIDE - 3.0) + 2.0;
-        let icon_h = 34.0;
-        let tile_h = 4.0 + icon_h + num_h + 3.0;
-        let tiny = mono(SIDE - 3.0);
-        let rows = order.len().div_ceil(cols);
-        egui::ScrollArea::vertical().id_salt("dex-grid").auto_shrink([false, false]).show_rows(ui, tile_h, rows, |ui, range| {
-            for r in range {
-                let (row, _) = ui.allocate_exact_size(vec2(width, tile_h), Sense::hover());
-                for c in 0..cols {
-                    let i = r * cols + c;
-                    let Some(&n) = order.get(i) else { break };
-                    let k = known(n);
-                    let rect = Rect::from_min_size(pos2(row.left() + c as f32 * (tile_w + gap), row.top()), vec2(tile_w, tile_h));
-                    let on = ui.rect_contains_pointer(rect);
-                    let pt = ui.painter();
-                    let fill = if on {
-                        HOVER
-                    } else if k == Known::Unknown {
-                        TILE_DARK
-                    } else {
-                        TILE
-                    };
-                    pt.rect(rect, 6.0, fill, Stroke::new(1.0, if on { col::GREY } else { LINE }), StrokeKind::Inside);
-                    let slot = Rect::from_min_size(rect.min + vec2(2.0, 4.0), vec2(tile_w - 4.0, icon_h));
-                    species_icon(pt, slot, icon(&book.icon_path(n)), k, ppp);
-                    let c = match k {
-                        Known::Caught => col::LIGHT,
-                        Known::Seen => col::GREY,
-                        Known::Unknown => col::TIME,
-                    };
-                    pt.text(pos2(rect.center().x, rect.bottom() - 3.0), Align2::CENTER_BOTTOM, format!("{:03}", number(i, n)), tiny.clone(), c);
-                    if k == Known::Caught {
-                        ball(pt, pos2(rect.right() - 7.5, rect.top() + 7.5), 4.5);
-                    }
-                    if on || (st.test_hover && test_at.is_none() && k == Known::Caught) {
-                        hover = Some((number(i, n), n, k));
-                        test_at = (!on).then(|| rect.center());
-                    }
-                }
-            }
-        });
+        sheet.grid_view(ui, st.test_hover, &mut hover, &mut test_at, icon);
     }
     if let (Some((num, n, k)), Some(at)) = (hover, test_at.or(ui.ctx().pointer_latest_pos())) {
         let name = if k == Known::Unknown { word("pas encore vu", "not seen yet", "まだ みていない") } else { book.name(n, lang) };
@@ -338,6 +260,148 @@ pub fn view(ui: &mut egui::Ui, g: &Value, lang: &str, st: &mut DexState, icon: I
         let page = entry.map(|e| (e, shown, more));
         bubble(ui.ctx(), at, &format!("{} {num:03}", word("N°", "No.", "No.")), name, state, k, page, lang);
     }
+}
+
+/// What the list's lines and the grid's tiles are drawn from: the book, the list's order, what the game knows of a
+/// species and the number written for it (by its place in the list and its national number), their width.
+struct Sheet<'a> {
+    book: &'a Book,
+    order: &'a [u16],
+    known: &'a dyn Fn(u16) -> Known,
+    number: &'a dyn Fn(usize, u16) -> u16,
+    lang: &'a str,
+    width: f32,
+    ppp: f32,
+}
+
+impl Sheet<'_> {
+    /// One line per species; `hover`: the species under the mouse (written number, national number, what is known).
+    fn list_view(&self, ui: &mut egui::Ui, hover: &mut Option<(u16, u16, Known)>, icon: IconOf) {
+        let small = mono(SIDE - 2.0);
+        let row_h = (fonts::px(SIDE) + 12.0).max(28.0);
+        let num_w = ui.fonts(|f| f.layout_no_wrap("000".into(), small.clone(), Color32::WHITE).size().x);
+        egui::ScrollArea::vertical().id_salt("dex-list").auto_shrink([false, false]).show_rows(ui, row_h, self.order.len(), |ui, rows| {
+            for i in rows {
+                let n = self.order[i];
+                let k = (self.known)(n);
+                let (rect, resp) = ui.allocate_exact_size(vec2(self.width, row_h), Sense::hover());
+                let pt = ui.painter();
+                if resp.hovered() {
+                    pt.rect_filled(rect, 5.0, HOVER);
+                    *hover = Some(((self.number)(i, n), n, k));
+                } else if i % 2 == 1 {
+                    pt.rect_filled(rect, 5.0, STRIPE);
+                }
+                self.list_line(pt, rect, (i, n, k), row_h, num_w, &mut *icon);
+            }
+        });
+    }
+
+    /// A list line in `rect` (species `n` at place `i`, known `k`): its number, icon, name, and a ball when caught
+    /// or "vu" when seen.
+    fn list_line(&self, pt: &egui::Painter, rect: Rect, (i, n, k): (usize, u16, Known), row_h: f32, num_w: f32, icon: IconOf) {
+        let (font, small) = (mono(SIDE), mono(SIDE - 2.0));
+        let y = rect.center().y;
+        let c = if k == Known::Unknown { col::TIME } else { col::GREY };
+        pt.text(pos2(rect.left() + 8.0, y), Align2::LEFT_CENTER, format!("{:03}", (self.number)(i, n)), small.clone(), c);
+        let side = row_h - 4.0;
+        let slot = Rect::from_min_size(pos2(rect.left() + 16.0 + num_w, rect.top() + 2.0), vec2(side * 1.2, side));
+        species_icon(pt, slot, icon(&self.book.icon_path(n)), k, self.ppp);
+        let (name, c) = match k {
+            Known::Unknown => ("?????", col::TIME),
+            Known::Seen => (self.book.name(n, self.lang), col::GREY),
+            Known::Caught => (self.book.name(n, self.lang), col::LIGHT),
+        };
+        pt.text(pos2(slot.right() + 10.0, y), Align2::LEFT_CENTER, name, font, c);
+        match k {
+            Known::Caught => ball(pt, pos2(rect.right() - 16.0, y), 6.0),
+            Known::Seen => {
+                let seen = match self.lang {
+                    "en" => "seen",
+                    "jp" => "みた",
+                    _ => "vu",
+                };
+                pt.text(pos2(rect.right() - 8.0, y), Align2::RIGHT_CENTER, seen, small, col::DIM);
+            }
+            Known::Unknown => {}
+        }
+    }
+
+    /// Tiles: as many columns as fit, all the same width; one row of tiles per `show_rows` row. `hover`: the species
+    /// under the mouse; `test_hover` (test): the first species caught instead, its tile's centre in `test_at`.
+    fn grid_view(&self, ui: &mut egui::Ui, test_hover: bool, hover: &mut Option<(u16, u16, Known)>, test_at: &mut Option<egui::Pos2>, icon: IconOf) {
+        let gap = 4.0;
+        let cols = (((self.width + gap) / (50.0 + gap)).floor() as usize).max(1);
+        let tile_w = ((self.width - gap * (cols - 1) as f32) / cols as f32).floor();
+        let num_h = fonts::px(SIDE - 3.0) + 2.0;
+        let icon_h = 34.0;
+        let tile_h = 4.0 + icon_h + num_h + 3.0;
+        let rows = self.order.len().div_ceil(cols);
+        let tiles = Tiles { cols, tile_w, tile_h, gap, icon_h };
+        egui::ScrollArea::vertical().id_salt("dex-grid").auto_shrink([false, false]).show_rows(ui, tile_h, rows, |ui, range| {
+            for r in range {
+                let (row, _) = ui.allocate_exact_size(vec2(self.width, tile_h), Sense::hover());
+                self.grid_row(ui, row, r, &tiles, test_hover, hover, test_at, &mut *icon);
+            }
+        });
+    }
+
+    /// Row `r` of the grid's tiles in `row`: each species' icon, number, and a ball when caught; `hover` and `test_at`
+    /// as `grid_view`'s.
+    #[allow(clippy::too_many_arguments)]
+    fn grid_row(
+        &self,
+        ui: &mut egui::Ui,
+        row: Rect,
+        r: usize,
+        t: &Tiles,
+        test_hover: bool,
+        hover: &mut Option<(u16, u16, Known)>,
+        test_at: &mut Option<egui::Pos2>,
+        icon: IconOf,
+    ) {
+        let tiny = mono(SIDE - 3.0);
+        for c in 0..t.cols {
+            let i = r * t.cols + c;
+            let Some(&n) = self.order.get(i) else { break };
+            let k = (self.known)(n);
+            let rect = Rect::from_min_size(pos2(row.left() + c as f32 * (t.tile_w + t.gap), row.top()), vec2(t.tile_w, t.tile_h));
+            let on = ui.rect_contains_pointer(rect);
+            let pt = ui.painter();
+            let fill = if on {
+                HOVER
+            } else if k == Known::Unknown {
+                TILE_DARK
+            } else {
+                TILE
+            };
+            pt.rect(rect, 6.0, fill, Stroke::new(1.0, if on { col::GREY } else { LINE }), StrokeKind::Inside);
+            let slot = Rect::from_min_size(rect.min + vec2(2.0, 4.0), vec2(t.tile_w - 4.0, t.icon_h));
+            species_icon(pt, slot, icon(&self.book.icon_path(n)), k, self.ppp);
+            let c = match k {
+                Known::Caught => col::LIGHT,
+                Known::Seen => col::GREY,
+                Known::Unknown => col::TIME,
+            };
+            pt.text(pos2(rect.center().x, rect.bottom() - 3.0), Align2::CENTER_BOTTOM, format!("{:03}", (self.number)(i, n)), tiny.clone(), c);
+            if k == Known::Caught {
+                ball(pt, pos2(rect.right() - 7.5, rect.top() + 7.5), 4.5);
+            }
+            if on || (test_hover && test_at.is_none() && k == Known::Caught) {
+                *hover = Some(((self.number)(i, n), n, k));
+                *test_at = (!on).then(|| rect.center());
+            }
+        }
+    }
+}
+
+/// The grid's measures: its columns, a tile's width and height, the gap between tiles, a tile's icon height.
+struct Tiles {
+    cols: usize,
+    tile_w: f32,
+    tile_h: f32,
+    gap: f32,
+    icon_h: f32,
 }
 
 /// A species' party icon in `slot`, at a whole number of screen pixels per picture pixel when it fits: as it is when
@@ -479,16 +543,14 @@ fn page_lines(ctx: &egui::Context, e: &Value, shown: &[String], more: bool, lang
     let small = mono(SIDE - 2.0);
     let mut out = Vec::new();
     ctx.fonts(|f| {
-        if has("category") {
-            if let Some(c) = local(&e["category"]) {
-                let c = title(&c);
-                let t = match lang {
-                    "en" => format!("{c} Pokémon"),
-                    "jp" => format!("{c}ポケモン"),
-                    _ => format!("Pokémon {c}"),
-                };
-                out.push(PageLine::Text(f.layout_no_wrap(t, bold(SIDE - 1.0), col::LIGHT)));
-            }
+        if let Some(c) = has("category").then(|| local(&e["category"])).flatten() {
+            let c = title(&c);
+            let t = match lang {
+                "en" => format!("{c} Pokémon"),
+                "jp" => format!("{c}ポケモン"),
+                _ => format!("Pokémon {c}"),
+            };
+            out.push(PageLine::Text(f.layout_no_wrap(t, bold(SIDE - 1.0), col::LIGHT)));
         }
         if has("types") {
             let pills: Vec<_> = e["types"]
@@ -509,10 +571,8 @@ fn page_lines(ctx: &egui::Context, e: &Value, shown: &[String], more: bool, lang
         if !sizes.is_empty() {
             out.push(PageLine::Text(f.layout_no_wrap(sizes.join("   "), small.clone(), col::GREY)));
         }
-        if has("text") {
-            if let Some(t) = local(&e["text"]) {
-                out.push(PageLine::Text(f.layout(t, small.clone(), col::TEXT, PAGE_W)));
-            }
+        if let Some(t) = has("text").then(|| local(&e["text"])).flatten() {
+            out.push(PageLine::Text(f.layout(t, small.clone(), col::TEXT, PAGE_W)));
         }
         if more {
             let t = match lang {

@@ -101,55 +101,55 @@ impl Usage {
     }
 
     fn read(&self) {
-        match fetch() {
-            Ok(data) => {
-                let extra = &data["extra_usage"];
-                let scale = 10f64.powi(extra["decimal_places"].as_i64().unwrap_or(2) as i32);
-                let mut f = self.figures.lock().unwrap();
-                // the session (5 h) can come back empty (seen 2026-11-26: the row went away mid-game): then the
-                // `limits` list's session entry; else the last one read while its window still runs; else 0 % (no
-                // window open: the next message starts one)
-                let listed = data["limits"].as_array().into_iter().flatten().find(|l| {
-                    let kind = l["kind"].as_str().unwrap_or("");
-                    kind.contains("five_hour") || kind.contains("session")
-                });
-                let still = f.session.clone().filter(|w| w.resets.is_some_and(|r| r > Local::now()));
-                f.session = window(&data["five_hour"])
-                    .or_else(|| listed.and_then(|l| Some(Window { pct: l["percent"].as_f64()?, resets: local(&l["resets_at"]) })))
-                    .or(still)
-                    .or(Some(Window { pct: 0.0, resets: None }));
-                f.week = window(&data["seven_day"]).or_else(|| f.week.clone().filter(|w| w.resets.is_some_and(|r| r > Local::now())));
-                f.scoped = data["limits"]
-                    .as_array()
-                    .into_iter()
-                    .flatten()
-                    .filter(|l| l["kind"] == "weekly_scoped")
-                    .filter_map(|l| {
-                        let name = l["scope"]["model"]["display_name"].as_str()?.to_string();
-                        Some((name, Window { pct: l["percent"].as_f64()?, resets: local(&l["resets_at"]) }))
-                    })
-                    .collect();
-                f.credits = if extra["is_enabled"].as_bool().unwrap_or(false) {
-                    Some(Credits {
-                        used: extra["used_credits"].as_f64().unwrap_or(0.0) / scale,
-                        limit: extra["monthly_limit"].as_f64().filter(|x| *x > 0.0).map(|x| x / scale),
-                        currency: extra["currency"].as_str().unwrap_or("USD").to_string(),
-                    })
-                } else {
-                    None
-                };
-                f.overage = [&f.session, &f.week].iter().any(|w| w.as_ref().is_some_and(|w| w.pct >= 100.0));
-                f.read_at = Some(std::time::Instant::now());
-                f.error.clear();
-                f.tries = 0;
-            }
+        let data = match fetch() {
+            Ok(data) => data,
             Err((e, after)) => {
                 let mut f = self.figures.lock().unwrap();
                 f.error = e;
                 f.retry_after = after;
                 f.tries += 1;
+                return;
             }
-        }
+        };
+        let extra = &data["extra_usage"];
+        let scale = 10f64.powi(extra["decimal_places"].as_i64().unwrap_or(2) as i32);
+        let mut f = self.figures.lock().unwrap();
+        // the session (5 h) can come back empty (seen 2026-11-26: the row went away mid-game): then the
+        // `limits` list's session entry; else the last one read while its window still runs; else 0 % (no
+        // window open: the next message starts one)
+        let listed = data["limits"].as_array().into_iter().flatten().find(|l| {
+            let kind = l["kind"].as_str().unwrap_or("");
+            kind.contains("five_hour") || kind.contains("session")
+        });
+        let still = f.session.clone().filter(|w| w.resets.is_some_and(|r| r > Local::now()));
+        f.session = window(&data["five_hour"])
+            .or_else(|| listed.and_then(|l| Some(Window { pct: l["percent"].as_f64()?, resets: local(&l["resets_at"]) })))
+            .or(still)
+            .or(Some(Window { pct: 0.0, resets: None }));
+        f.week = window(&data["seven_day"]).or_else(|| f.week.clone().filter(|w| w.resets.is_some_and(|r| r > Local::now())));
+        f.scoped = data["limits"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|l| l["kind"] == "weekly_scoped")
+            .filter_map(|l| {
+                let name = l["scope"]["model"]["display_name"].as_str()?.to_string();
+                Some((name, Window { pct: l["percent"].as_f64()?, resets: local(&l["resets_at"]) }))
+            })
+            .collect();
+        f.credits = if extra["is_enabled"].as_bool().unwrap_or(false) {
+            Some(Credits {
+                used: extra["used_credits"].as_f64().unwrap_or(0.0) / scale,
+                limit: extra["monthly_limit"].as_f64().filter(|x| *x > 0.0).map(|x| x / scale),
+                currency: extra["currency"].as_str().unwrap_or("USD").to_string(),
+            })
+        } else {
+            None
+        };
+        f.overage = [&f.session, &f.week].iter().any(|w| w.as_ref().is_some_and(|w| w.pct >= 100.0));
+        f.read_at = Some(std::time::Instant::now());
+        f.error.clear();
+        f.tries = 0;
     }
 
     /// The weekly limit of this model's family, when the plan has one ("Fable" for fable / claude-fable-5-2).
@@ -201,22 +201,18 @@ fn fetch() -> Result<Value, (String, Option<u64>)> {
 /// The models this Claude login may use, newest first: (id, display name). Read-only, same token.
 pub fn models() -> Result<Vec<(String, String)>, String> {
     let v = get(MODELS_URL)?;
-    let list: Vec<(String, String)> = v["data"]
-        .as_array()
-        .map(|a| {
-            a.iter()
-                .filter_map(|m| {
-                    let id = m["id"].as_str()?.to_string();
-                    let name = m["display_name"].as_str().unwrap_or(&id).to_string();
-                    Some((id, name))
-                })
-                .collect()
-        })
-        .unwrap_or_default();
+    let list: Vec<(String, String)> = v["data"].as_array().map(|a| a.iter().filter_map(model_entry).collect()).unwrap_or_default();
     if list.is_empty() {
         return Err(crate::model::tr("liste vide", "empty list").into());
     }
     Ok(list)
+}
+
+/// One model of the list: (id, display name; the id when it has none).
+fn model_entry(m: &Value) -> Option<(String, String)> {
+    let id = m["id"].as_str()?.to_string();
+    let name = m["display_name"].as_str().unwrap_or(&id).to_string();
+    Some((id, name))
 }
 
 fn get(url: &str) -> Result<Value, String> {

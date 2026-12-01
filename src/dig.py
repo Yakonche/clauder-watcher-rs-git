@@ -87,15 +87,21 @@ def names(g):
         try:
             rom = rom4.Rom(games.rom_path(g.name))
             data = next((d for d in (rom.file(p) for p in rom4.ARCHIVES) if d), None)
-            for blob in rom4.narc(data) if data else []:
-                s = rom4.strings(blob)
-                if len(s) >= IRON and s[0] and s[0] == s[1] == s[6] and s[2] == s[7] and s[3] == s[8] != s[2]:
-                    found = s[:IRON]
-                    break
+            found = underground_names(data)
         except (OSError, ValueError):
             pass
         _NAMES[g.name] = found
     return _NAMES[g.name]
+
+
+def underground_names(data):
+    """names' look in the ROM's text archive (data, None): the first text file whose Spheres come twice, its
+    names by kind; [] when none."""
+    for blob in rom4.narc(data) if data else []:
+        s = rom4.strings(blob)
+        if len(s) >= IRON and s[0] and s[0] == s[1] == s[6] and s[2] == s[7] and s[3] == s[8] != s[2]:
+            return s[:IRON]
+    return []
 
 
 class Wall:
@@ -150,23 +156,26 @@ class Wall:
         blocked = {c for k in self.cells if self.iron(k) for c in self.cells[k]}
         top = None
         for tool in (PICKAXE, HAMMER):
-            for z in range(H):
-                for x in range(W):
-                    if (x, z) in blocked:
-                        continue
-                    gain = on_focus = 0
-                    for (dx, dz), n in HIT[tool].items():
-                        cx, cz = x + dx, z + dz
-                        if 0 <= cx < W and 0 <= cz < H and weight[cz, cx]:
-                            took = min(n, int(self.rock[cz, cx]))
-                            gain += took * weight[cz, cx]
-                            on_focus += took * (weight[cz, cx] == FOCUS)
-                    if not on_focus:
-                        continue
-                    score = (gain / COST[tool], -COST[tool])
-                    if top is None or score > top[0]:
-                        top = (score, tool, x, z)
+            for z, x in ((z, x) for z in range(H) for x in range(W) if (x, z) not in blocked):
+                gain, on_focus = self.taken(weight, tool, x, z)
+                if not on_focus:
+                    continue
+                score = (gain / COST[tool], -COST[tool])
+                if top is None or score > top[0]:
+                    top = (score, tool, x, z)
         return top[1:] if top else None
+
+    def taken(self, weight, tool, x, z):
+        """best's look at a tap of tool on the cell (x, z): (the rock it takes off the treasures, weighed; the part
+        taken off the treasure finished first)."""
+        gain = on_focus = 0
+        for (dx, dz), n in HIT[tool].items():
+            cx, cz = x + dx, z + dz
+            if 0 <= cx < W and 0 <= cz < H and weight[cz, cx]:
+                took = min(n, int(self.rock[cz, cx]))
+                gain += took * weight[cz, cx]
+                on_focus += took * (weight[cz, cx] == FOCUS)
+        return gain, on_focus
 
 
 def screen_on(r, b):
@@ -265,15 +274,22 @@ def start(g, b):
         if screen_on(r, b):
             return ""
         if not u32(r.ram(), b + ASKED):
-            for _ in range(240):   # (YES answered: the dig screen comes a moment later)
-                if screen_on(r, b):
-                    return ""
-                g.tick(1)
-            return "fouille: la question a été fermée sans creuser (NON ?) : regarde l'image"
+            # (YES answered: the dig screen comes a moment later)
+            return "" if screen_comes(g, b) else "fouille: la question a été fermée sans creuser (NON ?) : regarde l'image"
         if f % 40 == 0:
             g.run_seq("a")
         g.tick(1)
     return "fouille: l'écran de fouille ne vient pas (regarde l'image)"
+
+
+def screen_comes(g, b):
+    """start's wait for the dig screen once the question is answered: True when it comes within 240 frames."""
+    r = g.r
+    for _ in range(240):
+        if screen_on(r, b):
+            return True
+        g.tick(1)
+    return False
 
 
 def finish(g, b, before):
@@ -285,10 +301,7 @@ def finish(g, b, before):
         if not screen_on(r, b):
             break
         if f % 20 == 0:
-            for s in live_strings(r):
-                line = " ".join(s.split())
-                if line not in before and line not in said and "◊" not in line and len(line) > 14:
-                    said.append(line)
+            new_lines(r, before, said)
         if f % 60 == 59:
             g.run_seq("a")
         g.tick(1)
@@ -296,6 +309,15 @@ def finish(g, b, before):
         return said
     g.tick(90)   # (the field fades back in: keys sent before are lost)
     return said
+
+
+def new_lines(r, before, said):
+    """finish's reading of the messages alive now: each new one (not in before nor said; one line, the names
+    alone and the templates left out) added to said."""
+    for s in live_strings(r):
+        line = " ".join(s.split())
+        if line not in before and line not in said and "◊" not in line and len(line) > 14:
+            said.append(line)
 
 
 def lines(said):

@@ -56,21 +56,8 @@ def text(words):
     """Game text (u16 codes) as a string; 0xFFFF ends it, 0xFFFE opens a command (a name to insert, a colour)."""
     out, i, n = [], 0, len(words)
     if n and words[0] == 0xF100:  # packed: 9 bits per character
-        bits, have, unpacked = 0, 0, []
-        for w in words[1:]:
-            bits |= (int(w) & 0x7FFF) << have
-            have += 15
-            while have >= 9:
-                c = bits & 0x1FF
-                bits >>= 9
-                have -= 9
-                if c == 0x1FF:
-                    have = -1
-                    break
-                unpacked.append(c)
-            if have < 0 or int(w) & 0x8000:
-                break
-        words, n = unpacked, len(unpacked)
+        words = unpack9(words)
+        n = len(words)
     while i < n:
         c = int(words[i])
         if c == 0xFFFF:
@@ -86,6 +73,26 @@ def text(words):
         out.append(char(c))
         i += 1
     return "".join(out)
+
+
+def unpack9(words):
+    """`text`'s packed form (words[0] 0xF100): the 9-bit characters of the 15 low bits of each word, up to the
+    character 0x1FF or the word with bit 15 set."""
+    bits, have, unpacked = 0, 0, []
+    for w in words[1:]:
+        bits |= (int(w) & 0x7FFF) << have
+        have += 15
+        while have >= 9:
+            c = bits & 0x1FF
+            bits >>= 9
+            have -= 9
+            if c == 0x1FF:
+                have = -1
+                break
+            unpacked.append(c)
+        if have < 0 or int(w) & 0x8000:
+            break
+    return unpacked
 
 
 class Rom:
@@ -237,12 +244,7 @@ def names(rom_path, code):
         data = next((d for d in (rom.file(p) for p in ARCHIVES) if d), None)
         files = narc(data) if data else []
         for n, blob in enumerate(files):
-            for kind, (entry, signs) in SIGNS.items():
-                if not out[kind]:
-                    first = strings(blob, entry)
-                    if first and first[0].strip().lower() in signs:
-                        out[kind] = [s.strip() for s in strings(blob)]
-                        out[kind + "_file"] = n
+            sort_lists(out, n, blob)
         out["item_descs"] = item_descs(files, out.get("items_file"), len(out["items"]), strings)
     except (OSError, ValueError, struct.error, IndexError):
         pass
@@ -250,6 +252,18 @@ def names(rom_path, code):
         games.RUNTIME.mkdir(exist_ok=True)
         cache.write_text(json.dumps(out, ensure_ascii=False), encoding="utf-8")
     return out
+
+
+def sort_lists(out, n, blob):
+    """names' look at the text file n (blob): the lists of `out` not found yet that it holds (by SIGNS' entry), with
+    their file's number ("<kind>_file")."""
+    for kind, (entry, signs) in SIGNS.items():
+        if out[kind]:
+            continue
+        first = strings(blob, entry)
+        if first and first[0].strip().lower() in signs:
+            out[kind] = [s.strip() for s in strings(blob)]
+            out[kind + "_file"] = n
 
 
 # --- overworld sprites (the minimap draws the player's head) --------------------------------------------------
@@ -341,20 +355,26 @@ def overworld(rom_path, family):
     for _, code in overlays(rom, (5, 96)):
         at = code.find(OW_SIGN)
         while at >= 0:
-            if at % 4 == 0:
-                # (D/P / Pt: the player's id 0 comes just before)
-                p = at - 8 if at >= 8 and struct.unpack_from("<I", code, at - 8)[0] == 0 else at
-                table = {}
-                while p + 8 <= len(code):
-                    i, f = struct.unpack_from("<II", code, p)
-                    if i >= 0x2000 or f >= 0x1000:   # (ids 0x1000+: berry trees...)
-                        break
-                    table.setdefault(i, f)
-                    p += 8
-                if len(table) >= 200:
-                    return OW_ARCHIVES[family], table
+            table = sprite_table(code, at) if at % 4 == 0 else {}
+            if len(table) >= 200:
+                return OW_ARCHIVES[family], table
             at = code.find(OW_SIGN, at + 4)
     return OW_ARCHIVES[family], {}
+
+
+def sprite_table(code, at):
+    """overworld's reading of the sprite table whose ids 1, 2, 3 are at `at` in an overlay's code: {sprite id: file}
+    up to its end."""
+    # (D/P / Pt: the player's id 0 comes just before)
+    p = at - 8 if at >= 8 and struct.unpack_from("<I", code, at - 8)[0] == 0 else at
+    table = {}
+    while p + 8 <= len(code):
+        i, f = struct.unpack_from("<II", code, p)
+        if i >= 0x2000 or f >= 0x1000:   # (ids 0x1000+: berry trees...)
+            break
+        table.setdefault(i, f)
+        p += 8
+    return table
 
 
 if __name__ == "__main__":  # python rom4.py <game>: what was found

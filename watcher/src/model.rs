@@ -61,7 +61,6 @@ macro_rules! trf {
 /// the step began (~/.claude/projects/<...-agent-GAME>/<id>.jsonl, first timestamp within 2 min). A step with no
 /// such conversation (deleted, older) stays in the overall total only.
 fn backfill_totals() -> Value {
-    use std::io::BufRead;
     // the folder name Claude Code gives a working directory: every character but a letter or digit is '-'
     let encode = |s: &str| s.chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '-' }).collect::<String>();
     let games: Vec<String> = std::fs::read_dir(crate::sys::root().join("agent"))
@@ -77,13 +76,8 @@ fn backfill_totals() -> Value {
             if f.path().extension().is_none_or(|x| x != "jsonl") {
                 continue;
             }
-            let Ok(file) = std::fs::File::open(f.path()) else { continue };
-            for line in std::io::BufReader::new(file).lines().take(20).map_while(Result::ok) {
-                let ts = serde_json::from_str::<Value>(&line).ok().and_then(|v| v["timestamp"].as_str().map(str::to_string));
-                if let Some(t) = ts.and_then(|t| chrono::DateTime::parse_from_rfc3339(&t).ok()) {
-                    starts.push((t.timestamp(), game.clone()));
-                    break;
-                }
+            if let Some(t) = first_timestamp(&f.path()) {
+                starts.push((t, game.clone()));
             }
         }
     }
@@ -108,10 +102,25 @@ fn backfill_totals() -> Value {
             continue;
         }
         let g = out.entry(game.clone()).or_insert(json!({"cost": 0.0, "steps": 0, "seconds": 0.0}));
-        *g = json!({"cost": g["cost"].as_f64().unwrap_or(0.0) + cost, "steps": g["steps"].as_u64().unwrap_or(0) + 1,
-                    "seconds": g["seconds"].as_f64().unwrap_or(0.0) + secs});
+        *g = json!({
+            "cost": g["cost"].as_f64().unwrap_or(0.0) + cost, "steps": g["steps"].as_u64().unwrap_or(0) + 1,
+            "seconds": g["seconds"].as_f64().unwrap_or(0.0) + secs
+        });
     }
     Value::Object(out)
+}
+
+/// When a Claude Code conversation (a .jsonl file) began: the first timestamp of its first 20 lines, in unix seconds.
+fn first_timestamp(path: &std::path::Path) -> Option<i64> {
+    use std::io::BufRead;
+    let Ok(file) = std::fs::File::open(path) else { return None };
+    for line in std::io::BufReader::new(file).lines().take(20).map_while(Result::ok) {
+        let ts = serde_json::from_str::<Value>(&line).ok().and_then(|v| v["timestamp"].as_str().map(str::to_string));
+        if let Some(t) = ts.and_then(|t| chrono::DateTime::parse_from_rfc3339(&t).ok()) {
+            return Some(t.timestamp());
+        }
+    }
+    None
 }
 
 /// The language of Windows' display (first start, no `lang` saved yet): "fr" for French, else "en".
@@ -250,19 +259,26 @@ pub fn line_diff(old: &str, new: &str) -> Diff {
             Op::Del(i) => del.push(&a[*i]),
             Op::Ins(j) => ins.push(&b[*j]),
             Op::Same => {
-                if !del.is_empty() || !ins.is_empty() {
-                    if gap && !out.is_empty() {
-                        out.push(('…', String::new()));
-                    }
-                    out.extend(del.drain(..).map(|l| ('-', l.clone())));
-                    out.extend(ins.drain(..).map(|l| ('+', l.clone())));
-                }
+                flush_hunk(&mut out, &mut del, &mut ins, gap);
                 // (this line is unchanged: a next hunk is apart from this one)
                 gap = true;
             }
         }
     }
     out
+}
+
+/// A hunk of line_diff (if any) into `out`: its removed lines, then its added ones; a '…' before it when `gap`
+/// parts it from the one before.
+fn flush_hunk(out: &mut Diff, del: &mut Vec<&String>, ins: &mut Vec<&String>, gap: bool) {
+    if del.is_empty() && ins.is_empty() {
+        return;
+    }
+    if gap && !out.is_empty() {
+        out.push(('…', String::new()));
+    }
+    out.extend(del.drain(..).map(|l| ('-', l.clone())));
+    out.extend(ins.drain(..).map(|l| ('+', l.clone())));
 }
 
 /// The note of a feed entry for the game's recording (`Dash.tap` -> the engine's journal, `N` events): a line's

@@ -43,12 +43,14 @@ def text(words):
             break
         if c == 0xFFFE:
             out += "\n"
-        elif c == 0xF000 and k + 1 < len(words):
+            continue
+        if c == 0xF000 and k + 1 < len(words):
             kind = words[k]
             k += 2 + words[k + 1]
             # (0xBD.., 0xBE..: the box waits, scrolls or is cleared: not a name to insert; 0xFF..: a colour)
             out += "\n" if kind >> 8 in (0xBD, 0xBE) else "" if kind >> 8 == 0xFF else rom4.INSERT
-        elif c < 0xE000:
+            continue
+        if c < 0xE000:
             out += chr(c)
     return out
 
@@ -94,12 +96,7 @@ def names(rom_path, code):
         data = rom4.Rom(rom_path).file(ARCHIVE)
         files = rom4.narc(data) if data else []
         for n, blob in enumerate(files):
-            for kind, (entry, signs) in SIGNS.items():
-                if not out[kind]:
-                    first = strings(blob, entry)
-                    if first and first[0].strip().lower() in signs:
-                        out[kind] = [s.strip() for s in strings(blob)]
-                        out[kind + "_file"] = n
+            sort_lists(out, n, blob)
         out["item_descs"] = rom4.item_descs(files, out.get("items_file"), len(out["items"]), strings)   # (file 53 / 63)
     except (OSError, ValueError, struct.error, IndexError):
         pass
@@ -107,6 +104,18 @@ def names(rom_path, code):
         games.RUNTIME.mkdir(exist_ok=True)
         cache.write_text(json.dumps(out, ensure_ascii=False), encoding="utf-8")
     return out
+
+
+def sort_lists(out, n, blob):
+    """names' look at the text file n (blob): the lists of `out` not found yet that it holds (by SIGNS' entry), with
+    their file's number ("<kind>_file")."""
+    for kind, (entry, signs) in SIGNS.items():
+        if out[kind]:
+            continue
+        first = strings(blob, entry)
+        if first and first[0].strip().lower() in signs:
+            out[kind] = [s.strip() for s in strings(blob)]
+            out[kind + "_file"] = n
 
 
 # the moves of TM01 to TM08 (the same in all four games): the start of the table of TM moves in arm9
@@ -227,24 +236,35 @@ class World:
             zone = self.zone(z)
             m = self.matrix(zone[0]) if zone else None
             if len(f) >= 8:
-                at = 8 + 0x14 * f[4] + 0x24 * f[5]
-                for k in range(f[6]):
-                    e = f[at + 0x14 * k:at + 0x14 * (k + 1)]
-                    if len(e) < 0x14:
-                        break
-                    if struct.unpack_from("<H", e, 6)[0]:   # (rail coordinates, not tiles)
-                        continue
-                    x, zz, w, h = struct.unpack_from("<H", e, 8)[0] // 16, struct.unpack_from("<H", e, 12)[0] // 16, *struct.unpack_from("<HH", e, 14)
-                    way = self.WAYS.get(e[4])
-                    for x1, z1 in [(x + i, zz + j) for i in range(max(1, min(w, 8))) for j in range(max(1, min(h, 8)))]:
-                        if m and self.free_tile(m, x1, z1) is False:
-                            ax, az = self.STEPS.get(way, (0, 0))
-                            if not way or self.free_tile(m, x1 - ax, z1 - az) is False:
-                                continue    # (a wall nothing walks into)
-                        out.append((x1, z1, way))
-                        dests.setdefault((x1, z1), struct.unpack_from("<H", e, 0)[0])
+                self.event_warps(f, m, out, dests)
             self.doors[z], self.dests[z] = out, dests
         return self.doors[z]
+
+    def event_warps(self, f, m, out, dests):
+        """warps' reading of a zone's events file f (m: the zone's matrix, None): its warps' tiles and ways into out,
+        the zone each leads to into dests."""
+        at = 8 + 0x14 * f[4] + 0x24 * f[5]
+        for k in range(f[6]):
+            e = f[at + 0x14 * k:at + 0x14 * (k + 1)]
+            if len(e) < 0x14:
+                break
+            if struct.unpack_from("<H", e, 6)[0]:   # (rail coordinates, not tiles)
+                continue
+            x, zz, w, h = struct.unpack_from("<H", e, 8)[0] // 16, struct.unpack_from("<H", e, 12)[0] // 16, *struct.unpack_from("<HH", e, 14)
+            way = self.WAYS.get(e[4])
+            for x1, z1 in [(x + i, zz + j) for i in range(max(1, min(w, 8))) for j in range(max(1, min(h, 8)))]:
+                if m and self.walled(m, x1, z1, way):
+                    continue    # (a wall nothing walks into)
+                out.append((x1, z1, way))
+                dests.setdefault((x1, z1), struct.unpack_from("<H", e, 0)[0])
+
+    def walled(self, m, x, z, way):
+        """A warp's tile in a wall that nothing walks into (event_warps): a wall (both layers) with no way, or whose
+        tile before it, by its way, is a wall too."""
+        if self.free_tile(m, x, z) is not False:
+            return False
+        ax, az = self.STEPS.get(way, (0, 0))
+        return not way or self.free_tile(m, x - ax, z - az) is False
 
     def warp_dests(self, z):
         """{(x, z): the zone it leads to} of the zone's warp tiles (`warps`)."""
@@ -268,10 +288,11 @@ class World:
             self.piece(0)   # (loads the archive)
             self.by_tiles = {}
             for n, f in enumerate(self.maps or []):
-                if len(f) > 16 and 2 <= struct.unpack_from("<H", f, 2)[0] <= 6:
-                    at = struct.unpack_from("<I", f, 8)[0]
-                    if at + 4 + 8 * 1024 <= len(f) and struct.unpack_from("<HH", f, at) == (32, 32):
-                        self.by_tiles.setdefault(f[at + 4:at + 4 + 8 * 1024], n)
+                if not (len(f) > 16 and 2 <= struct.unpack_from("<H", f, 2)[0] <= 6):
+                    continue
+                at = struct.unpack_from("<I", f, 8)[0]
+                if at + 4 + 8 * 1024 <= len(f) and struct.unpack_from("<HH", f, at) == (32, 32):
+                    self.by_tiles.setdefault(f[at + 4:at + 4 + 8 * 1024], n)
         return self.by_tiles
 
     def piece2(self, n):
@@ -291,29 +312,37 @@ class World:
             self.load()
             if self.maps is None:
                 self.maps = rom4.narc(self.rom.file("a/0/0/8") or b"")
-            got = None
             f = self.maps[n] if 0 <= n < len(self.maps) else b""
-            if len(f) > 16:
-                count = struct.unpack_from("<H", f, 2)[0]
-                if 2 <= count <= 6 and 4 + 4 * (count + 1) <= len(f):
-                    at = struct.unpack_from("<I", f, 8)[0]
-                    if at + 4 <= len(f):
-                        w, h = struct.unpack_from("<HH", f, at)
-                        if (w, h) == (32, 32) and at + 4 + 8 * 1024 <= len(f):
-                            t = struct.unpack_from("<4096H", f, at + 4)
-                            got = [[k << 16 | f for k, f in zip(t[128 * z + 2:128 * z + 128:4], t[128 * z + 3:128 * z + 128:4])]
-                                   for z in range(32)]
-                            # (the tile's first two words: its slope, 0 when flat, and its height's entry in the
-                            # field's table of heights: ram5's `heights_at`)
-                            self.planes[n] = [list(zip(t[128 * z:128 * z + 128:4], t[128 * z + 1:128 * z + 128:4]))
-                                              for z in range(32)]
-                            up = struct.unpack_from("<I", f, 12)[0] if f[:2] == b"GC" and count >= 4 else 0
-                            if up and up + 4 + 8 * 1024 <= len(f) and struct.unpack_from("<HH", f, up) == (32, 32):
-                                t = struct.unpack_from("<4096H", f, up + 4)
-                                self.upper[n] = [[k << 16 | f for k, f in zip(t[128 * z + 2:128 * z + 128:4], t[128 * z + 3:128 * z + 128:4])]
-                                                 for z in range(32)]
-            self.pieces[n] = got
+            self.pieces[n] = self.read_piece(n, f)
         return self.pieces[n]
+
+    def read_piece(self, n, f):
+        """piece's reading of the map file n (f: its bytes): its ground layer's tiles, None when it has none; its
+        tiles' planes (self.planes[n]) and its upper layer (self.upper[n], "GC" files) set on the way."""
+        if len(f) <= 16:
+            return None
+        count = struct.unpack_from("<H", f, 2)[0]
+        if not (2 <= count <= 6 and 4 + 4 * (count + 1) <= len(f)):
+            return None
+        at = struct.unpack_from("<I", f, 8)[0]
+        if at + 4 > len(f):
+            return None
+        w, h = struct.unpack_from("<HH", f, at)
+        if not ((w, h) == (32, 32) and at + 4 + 8 * 1024 <= len(f)):
+            return None
+        t = struct.unpack_from("<4096H", f, at + 4)
+        got = [[k << 16 | f for k, f in zip(t[128 * z + 2:128 * z + 128:4], t[128 * z + 3:128 * z + 128:4])]
+               for z in range(32)]
+        # (the tile's first two words: its slope, 0 when flat, and its height's entry in the
+        # field's table of heights: ram5's `heights_at`)
+        self.planes[n] = [list(zip(t[128 * z:128 * z + 128:4], t[128 * z + 1:128 * z + 128:4]))
+                          for z in range(32)]
+        up = struct.unpack_from("<I", f, 12)[0] if f[:2] == b"GC" and count >= 4 else 0
+        if up and up + 4 + 8 * 1024 <= len(f) and struct.unpack_from("<HH", f, up) == (32, 32):
+            t = struct.unpack_from("<4096H", f, up + 4)
+            self.upper[n] = [[k << 16 | f for k, f in zip(t[128 * z + 2:128 * z + 128:4], t[128 * z + 3:128 * z + 128:4])]
+                             for z in range(32)]
+        return got
 
 
 if __name__ == "__main__":  # python rom5.py <game>: what was found

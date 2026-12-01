@@ -59,23 +59,7 @@ fn glossary(to: &str) -> &'static Glossary {
     let both = G.get_or_init(|| {
         let mut out = [Glossary::new(), Glossary::new()]; // [English -> French, French -> English]
         for kind in ["species", "moves", "items", "abilities", "types"] {
-            let Ok(text) = std::fs::read_to_string(sys::root().join("data").join("gen3").join(format!("{kind}.json"))) else { continue };
-            let Ok(list) = serde_json::from_str::<serde_json::Value>(&text) else { continue };
-            for e in list.as_array().into_iter().flatten() {
-                let (Some(en), Some(fr)) = (e["localised_names"]["E"].as_str(), e["localised_names"]["F"].as_str()) else { continue };
-                let ok = |s: &str| s.chars().filter(|c| c.is_alphabetic()).count() >= 3 && !s.contains('?');
-                if !ok(en) || !ok(fr) {
-                    continue;
-                }
-                for (k, (a, b)) in [(en, fr), (fr, en)].into_iter().enumerate() {
-                    let from: String = a.chars().map(fold).collect();
-                    let first = from.split(' ').next().unwrap_or("").to_string();
-                    let list = out[k].entry(first).or_default();
-                    if !list.iter().any(|t| t.from == from) {
-                        list.push(Term { from, to: b.to_string(), species: kind == "species" });
-                    }
-                }
-            }
+            add_terms(&mut out, kind);
         }
         for g in out.iter_mut() {
             for list in g.values_mut() {
@@ -85,6 +69,27 @@ fn glossary(to: &str) -> &'static Glossary {
         out
     });
     &both[if to == "fr" { 0 } else { 1 }]
+}
+
+/// The names of one table (data\gen3\<kind>.json) put in both glossaries ([English -> French, French -> English]).
+fn add_terms(out: &mut [Glossary; 2], kind: &str) {
+    let Ok(text) = std::fs::read_to_string(sys::root().join("data").join("gen3").join(format!("{kind}.json"))) else { return };
+    let Ok(list) = serde_json::from_str::<serde_json::Value>(&text) else { return };
+    for e in list.as_array().into_iter().flatten() {
+        let (Some(en), Some(fr)) = (e["localised_names"]["E"].as_str(), e["localised_names"]["F"].as_str()) else { continue };
+        let ok = |s: &str| s.chars().filter(|c| c.is_alphabetic()).count() >= 3 && !s.contains('?');
+        if !ok(en) || !ok(fr) {
+            continue;
+        }
+        for (k, (a, b)) in [(en, fr), (fr, en)].into_iter().enumerate() {
+            let from: String = a.chars().map(fold).collect();
+            let first = from.split(' ').next().unwrap_or("").to_string();
+            let list = out[k].entry(first).or_default();
+            if !list.iter().any(|t| t.from == from) {
+                list.push(Term { from, to: b.to_string(), species: kind == "species" });
+            }
+        }
+    }
 }
 
 /// "CHAPIGNON" -> "Chapignon", "VIVE-ATTAQUE" -> "Vive-Attaque", "POKé BALL" -> "Poké Ball"; a name with a figure
@@ -129,33 +134,11 @@ fn protect(sentence: &str, to: &str) -> (String, Vec<String>) {
     let (mut out, mut names) = (String::new(), Vec::new());
     let mut i = 0;
     while i < chars.len() {
-        let mut hit = None;
-        if chars[i].is_uppercase() && (i == 0 || !chars[i - 1].is_alphanumeric()) {
-            // the first word, as the tables cut it (up to a space), with and without what may follow it
-            let word: String = folded[i..].iter().take_while(|c| !c.is_whitespace()).collect();
-            let bare = word.trim_end_matches(|c: char| !c.is_alphanumeric());
-            let keys = [word.as_str(), bare, bare.trim_end_matches("'s"), bare.split(['\'', '-', ',', ';', ':']).next().unwrap_or("")];
-            'find: for (n, key) in keys.iter().enumerate() {
-                if keys[..n].contains(key) {
-                    continue;
-                }
-                for t in g.get(*key).into_iter().flatten() {
-                    let len = t.from.chars().count();
-                    let end = i + len;
-                    if end > chars.len() || !t.from.chars().eq(folded[i..end].iter().copied()) || chars.get(end).is_some_and(|c| c.is_alphanumeric()) {
-                        continue;
-                    }
-                    let letters = || chars[i..end].iter().filter(|c| c.is_alphabetic());
-                    let capitals = letters().count() > 1 && letters().all(|c| c.is_uppercase());
-                    // an everyday word that only starts the sentence ("Cut the tree", "Rest now") is left alone
-                    if i == 0 && !t.species && !capitals && !t.from.contains(' ') {
-                        continue;
-                    }
-                    hit = Some((end, written(&t.to, capitals)));
-                    break 'find;
-                }
-            }
-        }
+        let hit = if chars[i].is_uppercase() && (i == 0 || !chars[i - 1].is_alphanumeric()) {
+            term_at(g, &chars, &folded, i)
+        } else {
+            None
+        };
         match hit {
             Some((end, name)) => {
                 names.push(name);
@@ -169,6 +152,35 @@ fn protect(sentence: &str, to: &str) -> (String, Vec<String>) {
         }
     }
     (out, names)
+}
+
+/// The game term starting at `i` (a capital after no letter or figure): where it ends and the name to put back for
+/// it, or None.
+fn term_at(g: &Glossary, chars: &[char], folded: &[char], i: usize) -> Option<(usize, String)> {
+    // the first word, as the tables cut it (up to a space), with and without what may follow it
+    let word: String = folded[i..].iter().take_while(|c| !c.is_whitespace()).collect();
+    let bare = word.trim_end_matches(|c: char| !c.is_alphanumeric());
+    let keys = [word.as_str(), bare, bare.trim_end_matches("'s"), bare.split(['\'', '-', ',', ';', ':']).next().unwrap_or("")];
+    for (n, key) in keys.iter().enumerate() {
+        if keys[..n].contains(key) {
+            continue;
+        }
+        for t in g.get(*key).into_iter().flatten() {
+            let len = t.from.chars().count();
+            let end = i + len;
+            if end > chars.len() || !t.from.chars().eq(folded[i..end].iter().copied()) || chars.get(end).is_some_and(|c| c.is_alphanumeric()) {
+                continue;
+            }
+            let letters = || chars[i..end].iter().filter(|c| c.is_alphabetic());
+            let capitals = letters().count() > 1 && letters().all(|c| c.is_uppercase());
+            // an everyday word that only starts the sentence ("Cut the tree", "Rest now") is left alone
+            if i == 0 && !t.species && !capitals && !t.from.contains(' ') {
+                continue;
+            }
+            return Some((end, written(&t.to, capitals)));
+        }
+    }
+    None
 }
 
 /// The translated sentence with its marks turned back into names; None when the model lost or changed a mark.
@@ -205,17 +217,22 @@ fn shared() -> &'static Shared {
         // what was translated before (runtime\traductions\): never computed twice
         let mut state = State::default();
         for to in ["fr", "en"] {
-            let Ok(text) = std::fs::read_to_string(kept(to)) else { continue };
-            for line in text.lines() {
-                if let Ok(serde_json::Value::Array(pair)) = serde_json::from_str(line) {
-                    if let (Some(from), Some(done)) = (pair.first().and_then(|v| v.as_str()), pair.get(1).and_then(|v| v.as_str())) {
-                        state.done.insert((from.to_string(), to), done.to_string());
-                    }
-                }
-            }
+            read_kept(&mut state, to);
         }
         Shared { state: Mutex::new(state), wake: Condvar::new(), ctx: Mutex::new(None) }
     })
+}
+
+/// What was translated into `to` before (kept(to)), put back in the state.
+fn read_kept(state: &mut State, to: &'static str) {
+    let Ok(text) = std::fs::read_to_string(kept(to)) else { return };
+    for line in text.lines() {
+        if let Ok(serde_json::Value::Array(pair)) = serde_json::from_str(line) {
+            if let (Some(from), Some(done)) = (pair.first().and_then(|v| v.as_str()), pair.get(1).and_then(|v| v.as_str())) {
+                state.done.insert((from.to_string(), to), done.to_string());
+            }
+        }
+    }
 }
 
 /// runtime\traductions\vers-fr.jsonl / vers-en.jsonl: one line per text, ["original", "translation"]. The
@@ -391,35 +408,33 @@ fn sentences(line: &str) -> Vec<&str> {
     out
 }
 
+/// The worker's model writing `to`, loaded the first time it is needed (a failure is kept as the state's error);
+/// None when it could not be loaded.
+fn worker_engine<'a>(engines: &'a mut HashMap<&'static str, Engine>, to: &'static str, s: &Shared) -> Option<&'a mut Engine> {
+    let pair: &'static str = if to == "fr" { "en-fr" } else { "fr-en" };
+    if !engines.contains_key(to) {
+        match load(pair) {
+            Ok(e) => {
+                sys::log(&format!("translation model {pair} loaded"));
+                engines.insert(to, e);
+            }
+            Err(e) => {
+                sys::log(&format!("translation model {pair}: {e}"));
+                s.state.lock().unwrap().error = Some(e);
+                return None;
+            }
+        }
+    }
+    engines.get_mut(to)
+}
+
 fn worker() {
     let s = shared();
     let mut engines: HashMap<&'static str, Engine> = HashMap::new();
     loop {
-        let (text, to) = {
-            let mut st = s.state.lock().unwrap();
-            loop {
-                // the text asked for last first: it is the one under the mouse
-                if let Some(job) = st.queue.pop_back() {
-                    break job;
-                }
-                st = s.wake.wait(st).unwrap();
-            }
-        };
-        let pair: &'static str = if to == "fr" { "en-fr" } else { "fr-en" };
-        if !engines.contains_key(to) {
-            match load(pair) {
-                Ok(e) => {
-                    sys::log(&format!("translation model {pair} loaded"));
-                    engines.insert(to, e);
-                }
-                Err(e) => {
-                    sys::log(&format!("translation model {pair}: {e}"));
-                    s.state.lock().unwrap().error = Some(e);
-                    continue;
-                }
-            }
-        }
-        let result = match engines.get_mut(to).unwrap().text(&text) {
+        let (text, to) = next_job(s);
+        let Some(engine) = worker_engine(&mut engines, to, s) else { continue };
+        let result = match engine.text(&text) {
             Ok(done) => {
                 keep(&text, to, &done);
                 done
@@ -433,6 +448,37 @@ fn worker() {
     }
 }
 
+/// The translation worker's next text (and the language it goes into), waited for.
+fn next_job(s: &Shared) -> (String, &'static str) {
+    let mut st = s.state.lock().unwrap();
+    loop {
+        // the text asked for last first: it is the one under the mouse
+        if let Some(job) = st.queue.pop_back() {
+            break job;
+        }
+        st = s.wake.wait(st).unwrap();
+    }
+}
+
+/// self_test's model of one direction, loaded the first time it is needed (its loading time, or its error, written
+/// in `out`); None when it could not be loaded.
+fn test_engine<'a>(engines: &'a mut HashMap<String, Engine>, pair: &'static str, out: &mut String) -> Option<&'a mut Engine> {
+    let t0 = std::time::Instant::now();
+    if !engines.contains_key(pair) {
+        match load(pair) {
+            Ok(e) => {
+                engines.insert(pair.to_string(), e);
+            }
+            Err(e) => {
+                *out += &format!("{pair}: ERROR {e}\n");
+                return None;
+            }
+        }
+        *out += &format!("{pair}: loaded in {:.1} s\n", t0.elapsed().as_secs_f32());
+    }
+    engines.get_mut(pair)
+}
+
 /// Test without a window: CLAUDE_POKEMON_TRANSLATE_TEST="to|text" (several separated by ||) writes each
 /// translation and its time to runtime\translate-test.txt.
 pub fn self_test(spec: &str) {
@@ -441,21 +487,9 @@ pub fn self_test(spec: &str) {
     for item in spec.split("||") {
         let Some((to, text)) = item.split_once('|') else { continue };
         let pair: &'static str = if to == "fr" { "en-fr" } else { "fr-en" };
-        let t0 = std::time::Instant::now();
-        if !engines.contains_key(pair) {
-            match load(pair) {
-                Ok(e) => {
-                    engines.insert(pair.to_string(), e);
-                }
-                Err(e) => {
-                    out += &format!("{pair}: ERROR {e}\n");
-                    continue;
-                }
-            }
-            out += &format!("{pair}: loaded in {:.1} s\n", t0.elapsed().as_secs_f32());
-        }
+        let Some(engine) = test_engine(&mut engines, pair, &mut out) else { continue };
         let t1 = std::time::Instant::now();
-        let r = engines.get_mut(pair).unwrap().text(text);
+        let r = engine.text(text);
         out += &format!("[{}] {:.2} s | {text}\n  -> {}\n", language(text), t1.elapsed().as_secs_f32(), r.unwrap_or_else(|e| format!("ERROR {e}")));
     }
     let _ = std::fs::write(sys::runtime().join("translate-test.txt"), out);

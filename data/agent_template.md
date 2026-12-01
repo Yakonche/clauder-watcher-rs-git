@@ -53,7 +53,7 @@ Objets au sol et personnages : face à eux, `press a` (ramasser, parler). Depuis
 | `./g goto x y` | {goto_note} |
 | `./g text [n]` | appuie A dans les dialogues jusqu'à un menu (▶) ou fin du texte |
 | `./g fight k` | {fight_note} |
-| `./g run` | fuir un combat sauvage ; refusé contre une espèce JAMAIS CAPTURÉE (capture-la) : `./g run force` seulement s'il n'y a plus de Ball ou que l'équipe risque le K.O. |
+| `./g run` | fuir un combat sauvage ; refusé contre une espèce JAMAIS CAPTURÉE (capture-la) : `./g run --force` seulement s'il n'y a plus de Ball ou que l'équipe risque le K.O. |
 | `./g catch` | {catch_note} |
 | `./g press "a b up*3 start wait60 hold:right:40"` | touches brutes (menus, etc.){buttons_note} ; `down+start` = deux touches ensemble (la 2e rejoint la 1re pendant le pas : ouvre le menu en plein déplacement) |
 | `./g save nom` / `./g load nom` | sauvegarde d'état (fais-en une avant chaque arène/combat risqué). 50 au plus par jeu : au-delà, les moins utiles (ni citées dans memoire.md, ni sauvées ou chargées récemment) partent à la corbeille ; cite dans memoire.md le nom de celles à garder, réutilise un nom plutôt que d'en créer un nouveau |
@@ -83,6 +83,11 @@ Juste après chaque lecture de l'image, écris UNE phrase visible pour le propri
   contre un mur : relis la carte.
 - Les hautes herbes déclenchent des combats : c'est normal, `goto` s'arrête, tu combats (voir « Combats »),
   puis tu relances le même `goto`.
+- **À pied, en courant** : `walk` et `goto` courent d'eux-mêmes dès que tu as les Chaussures de Course (3e
+  génération). Reste à pied partout où c'est possible : à vélo, `goto` avance case par case et va **moins vite**
+  qu'en courant. Monte à vélo seulement pour un passage qui l'exige (piste cyclable, pente de boue à gravir au
+  Vélo Course, rails et pentes bosselées au Vélo Cross : `goto` sait les franchir, il faut juste être sur le bon
+  vélo ; la réponse de `goto` dit lequel), puis redescends juste après (le même bouton ou l'objet du sac).
 
 ## Équipe équilibrée
 - {exp_note}
@@ -130,6 +135,14 @@ Juste après chaque lecture de l'image, écris UNE phrase visible pour le propri
   reste plus de `!` que tu peux atteindre.
 - Équipe en danger (PV bas, plus de PP) : soigne-la (objets, Centre Pokémon) plutôt que fuir ; fuir un
   sauvage reste permis si tous tes Pokémon encore debout risquent le K.O.
+- **Aller se soigner sans se faire arrêter** : avant de traverser des herbes, de l'eau ou une grotte avec une équipe
+  entamée, utilise un **Repousse** (Super / Max Repousse) s'il y en a dans le sac : aucun sauvage de niveau
+  inférieur à ton Pokémon de tête n'attaque. Mets en tête un Pokémon d'un niveau au moins égal aux sauvages du coin
+  (pas le faible en rattrapage). Note dans memoire.md quand l'effet s'arrête (message « l'effet de REPOUSSE
+  s'est dissipé ») et relance-en un si le trajet continue.
+- **Fuite refusée** (« Fuite impossible! », `run` le signale) : c'est le jeu, selon la Vitesse, pas un garde-fou
+  de `./g` ; `force` n'y change rien. Chaque essai raté donne une attaque gratuite à l'adversaire : si les chances
+  annoncées sont faibles ou ton Pokémon presque K.O., change pour un plus rapide ou combats.
 - **Choisir l'objet de soin** : calcule les PV manquants (max − actuels) et prends le MOINS cher qui les couvre :
   Potion 20, Jus de Baie 20, Eau Fraîche 50, Super Potion 50, Soda Cool 60, Limonade 80, Lait Meumeu 100,
   Hyper Potion 200, Potion Max = tout. Une Hyper Potion suffit dès qu'il manque 200 PV ou moins. **Guérison**

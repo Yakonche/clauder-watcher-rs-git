@@ -195,17 +195,18 @@ def gen1_pic(rom, off):
         groups = []
         literal = bits.bit()
         while len(groups) < pairs:
-            if literal:
-                while len(groups) < pairs:
-                    g = bits.int(2)
-                    if not g:
-                        break
-                    groups.append(g)
-            else:
+            if not literal:   # (a run of zero pairs)
                 n = 0
                 while bits.bit():
                     n += 1
                 groups.extend([0] * ((2 << n) - 1 + bits.int(n + 1)))
+                literal ^= 1
+                continue
+            while len(groups) < pairs:   # (literal pairs, until a zero pair)
+                g = bits.int(2)
+                if not g:
+                    break
+                groups.append(g)
             literal ^= 1
         g = np.array(groups[:pairs], np.uint8).reshape(w * 4, rows)   # [2-pixel column, row]
         out = np.empty((rows, w * 8), np.uint8)
@@ -248,28 +249,34 @@ def gen2_lz(rom, off):
         if cmd == 0:
             out += rom[off:off + n]
             off += n
-        elif cmd == 1:
+            continue
+        if cmd == 1:
             out += bytes([rom[off]]) * n
             off += 1
-        elif cmd == 2:
+            continue
+        if cmd == 2:
             out += (rom[off:off + 2] * ((n + 1) // 2))[:n]
             off += 2
-        elif cmd == 3:
+            continue
+        if cmd == 3:
             out += bytes(n)
+            continue
+        if rom[off] & 0x80:   # back from the end of the output
+            src = len(out) - (rom[off] & 0x7F) - 1
+            off += 1
         else:
-            if rom[off] & 0x80:   # back from the end of the output
-                src = len(out) - (rom[off] & 0x7F) - 1
-                off += 1
-            else:
-                src = rom[off] << 8 | rom[off + 1]
-                off += 2
+            src = rom[off] << 8 | rom[off + 1]
+            off += 2
+        if cmd == 4:
             for k in range(n):
-                if cmd == 4:
-                    out.append(out[src + k])
-                elif cmd == 5:
-                    out.append(int(f"{out[src + k]:08b}"[::-1], 2))
-                else:
-                    out.append(out[src - k])
+                out.append(out[src + k])
+            continue
+        if cmd == 5:
+            for k in range(n):
+                out.append(int(f"{out[src + k]:08b}"[::-1], 2))
+            continue
+        for k in range(n):
+            out.append(out[src - k])
 
 
 def _outside(idx):
@@ -321,13 +328,14 @@ def gen1_pic_banks(name, rom):
     while True:
         if code[k] == 0x78:   # ld a, b
             k += 1
-        elif code[k] == 0xFE and code[k + 2] == 0x3E and code[k + 4] in (0x28, 0x38):
+            continue
+        if code[k] == 0xFE and code[k + 2] == 0x3E and code[k + 4] in (0x28, 0x38):
             tests.append((code[k + 1], code[k + 4] == 0x28, code[k + 3]))
             k += 6
-        elif code[k] == 0x3E:
+            continue
+        if code[k] == 0x3E:
             return tests, code[k + 1]
-        else:
-            raise ValueError("UncompressMonSprite: unknown code")
+        raise ValueError("UncompressMonSprite: unknown code")
 
 
 def gen1_fronts(name, rom):
@@ -470,18 +478,19 @@ def unpack_arm9(data):
         for _ in range(8):
             if src <= end:
                 break
-            if flags & 0x80:
-                src -= 2
-                pair = out[src] | out[src + 1] << 8
-                back = (pair & 0xFFF) + 3
-                for _ in range((pair >> 12) + 3):
-                    dst -= 1
-                    out[dst] = out[dst + back]
-            else:
+            copy = flags & 0x80
+            flags <<= 1
+            if not copy:
                 src -= 1
                 dst -= 1
                 out[dst] = out[src]
-            flags <<= 1
+                continue
+            src -= 2
+            pair = out[src] | out[src + 1] << 8
+            back = (pair & 0xFFF) + 3
+            for _ in range((pair >> 12) + 3):
+                dst -= 1
+                out[dst] = out[dst + back]
     return bytes(out)
 
 

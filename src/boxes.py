@@ -22,6 +22,13 @@ from functools import lru_cache
 import games
 import icons
 import lang
+import menus
+
+# the storage screen's cursor (menus.Menu): a box's grid (6 a row, a row wraps round, up / down first), the team panel
+# (6 places and RETOUR, round), Gen 1 / 2's list (up / down)
+BOX = menus.Menu(cols=6, wrap_x=True, order="yx")
+PARTY = menus.Menu(7, wrap=True)
+LIST = menus.Menu()
 
 VERSION = 1
 _LAST = {}   # game -> (content key, stamp, written file's summary)
@@ -77,23 +84,28 @@ def _content(game, b):
             if not m:
                 mons.append(None)
                 continue
-            dex = m.get("dex") or 0
-            nm = (_species_names().get(dex) if dex <= 386 else None) or lang.names("species", m.get("species", ""))
-            row = dict(m, name_fr=nm.get("F") or m.get("species"), name_en=nm.get("E") or m.get("species"),
-                       icon=icons.path(game.name, dex) if dex else None)
-            if jp:
-                row["name_jp"] = nm.get("J") or row["name_en"]
-            if m.get("item"):
-                it = lang.names("items", m["item"])
-                row["item_fr"], row["item_en"] = it.get("F") or m["item"], it.get("E") or m["item"]
-                icon = game.item_icon(m["item"])
-                if icon:
-                    row["item_icon"] = icon
-            lang.dress_blocks(row, jp)   # (the bubble is a team card: its moves, ability, nature in each language)
-            mons.append(row)
+            mons.append(_mon_row(game, m, jp))
         boxes.append({"name": box["name"], "mons": mons})
     return {"v": VERSION, "game": game.name, "gen": game.gen, "current": b["current"], "capacity": b["capacity"],
             "grid": 6 if game.gen >= 3 else 1, "boxes": boxes}
+
+
+def _mon_row(game, m, jp):
+    """_content, one Pokémon of a box: the reader's row with its icon, its names and its item's."""
+    dex = m.get("dex") or 0
+    nm = (_species_names().get(dex) if dex <= 386 else None) or lang.names("species", m.get("species", ""))
+    row = dict(m, name_fr=nm.get("F") or m.get("species"), name_en=nm.get("E") or m.get("species"),
+               icon=icons.path(game.name, dex) if dex else None)
+    if jp:
+        row["name_jp"] = nm.get("J") or row["name_en"]
+    if m.get("item"):
+        it = lang.names("items", m["item"])
+        row["item_fr"], row["item_en"] = it.get("F") or m["item"], it.get("E") or m["item"]
+        icon = game.item_icon(m["item"])
+        if icon:
+            row["item_icon"] = icon
+    lang.dress_blocks(row, jp)   # (the bubble is a team card: its moves, ability, nature in each language)
+    return row
 
 
 def peek(game):
@@ -246,59 +258,66 @@ def goto(game, where):
     if not nums:
         return "box goto: dis où : ./g box goto <place> (dans la boîte), ./g box goto equipe <1-6>"
     want = int(nums[0]) - 1
-    prev, stuck, gone = None, 0, 0
-    for _ in range(60):
+    gone = [0]
+
+    def look():
+        """The cursor ({"state", "area", "pos", ...}), WAIT while the screen moves, a Stop when it is not there."""
         c = read()
-        if not c and gone < 2:   # (between two screens: once more a little later)
-            gone += 1
+        if not c and gone[0] < 2:   # (between two screens: once more a little later)
+            gone[0] += 1
             game.tick(10)
-            continue
+            return menus.WAIT
         if not c:
-            return "box goto: l'écran des boîtes du PC n'est pas ouvert"
+            return menus.Stop("box goto: l'écran des boîtes du PC n'est pas ouvert")
         if c["state"] == "busy":   # (the screen is moving: the party sliding in, a Pokémon put down)
             game.tick(10)
-            continue
+            return menus.WAIT
         if c["state"] != "main":
-            return "box goto: un menu ou une question est ouvert sur la boîte : ferme-le d'abord (\"b\")"
-        area, pos = c.get("area"), c["pos"]
+            return menus.Stop("box goto: un menu ou une question est ouvert sur la boîte : ferme-le d'abord (\"b\")")
+        return c
+
+    def there(c):
         if c.get("kind") == "list":   # (Gen 1 / 2: a list, up / down only)
-            if pos == want:
-                return f"box goto: curseur sur la {want + 1}e ligne de la liste"
+            return c["pos"] == want
+        if party:
+            return c.get("area") == "party" and 0 <= want <= 6 and c["pos"] == want
+        return 0 <= want < c.get("capacity", 30) and c.get("area") == "box" and c["pos"] == want
+
+    def way(c):
+        """The next key toward the place, or a Stop (a place that is not there, the wrong panel shown)."""
+        area, pos = c.get("area"), c["pos"]
+        if c.get("kind") == "list":
             if want >= c.get("count", 99):
-                return f"box goto: la liste n'a que {c.get('count')} ligne(s)"
-            key = "down" if want > pos else "up"
-        elif party:
+                return menus.Stop(f"box goto: la liste n'a que {c.get('count')} ligne(s)")
+            return menus.plan(LIST, pos, want)
+        if party:
             if area != "party":
-                return "box goto: l'équipe n'est pas affichée (bouton ÉQUIPE sous la boîte, ou mode déposer)"
+                return menus.Stop("box goto: l'équipe n'est pas affichée (bouton ÉQUIPE sous la boîte, ou mode déposer)")
             if not 0 <= want <= 6:
-                return "box goto: équipe 1 à 6 (7 = le bouton RETOUR)"
-            if pos == want:
-                return f"box goto: curseur sur l'équipe {want + 1}"
-            d = (want - pos) % 7
-            key = "down" if d <= 3 else "up"
-        else:
-            cap = c.get("capacity", 30)
-            if not 0 <= want < cap:
-                return f"box goto: place 1 à {cap}"
-            if area == "party":
-                return ("box goto: l'équipe est affichée, pas la boîte (\"b\" ou le bouton RETOUR la ferme ; en mode "
-                        "déposer, la boîte ne se parcourt pas)")
-            if area == "box" and pos == want:
-                return f"box goto: curseur en {_place(game, want)}"
-            if area == "title":
-                key = "down"
-            elif area == "buttons":
-                key = "up"
-            elif pos // 6 != want // 6:
-                key = "down" if want // 6 > pos // 6 else "up"
-            else:
-                d = (want % 6 - pos % 6) % 6   # (a row wraps around)
-                key = "right" if d <= 3 else "left"
-        stuck = stuck + 1 if (area, pos) == prev else 0
-        if stuck >= 3:
-            return f"box goto: le curseur ne bouge plus ({area} {pos + 1}) : regarde l'image"
-        prev = (area, pos)
-        game.press(key, hold=10, after=8)   # (as press "up": one cursor move)
+                return menus.Stop("box goto: équipe 1 à 6 (7 = le bouton RETOUR)")
+            return menus.plan(PARTY, pos, want)
+        cap = c.get("capacity", 30)
+        if not 0 <= want < cap:
+            return menus.Stop(f"box goto: place 1 à {cap}")
+        if area == "party":
+            return menus.Stop("box goto: l'équipe est affichée, pas la boîte (\"b\" ou le bouton RETOUR la ferme ; en "
+                              "mode déposer, la boîte ne se parcourt pas)")
+        if area == "title":
+            return "down"
+        if area == "buttons":
+            return "up"
+        return menus.plan(BOX, pos, want)
+    # (stay: an area of none of these names on the place asked, the row's way round: right, as before)
+    res = menus.drive(look, lambda k: game.press(k, hold=10, after=8), tries=60, step=way, done=there, stay="right",
+                      stuck=3, same=lambda c: (c.get("area"), c["pos"]))   # (a press as press "up": one cursor move)
+    if res.why == "stop":
+        return res.said
+    if res.why == "stuck":
+        return f"box goto: le curseur ne bouge plus ({res.at.get('area')} {res.at['pos'] + 1}) : regarde l'image"
+    if res:
+        if res.at.get("kind") == "list":
+            return f"box goto: curseur sur la {want + 1}e ligne de la liste"
+        return f"box goto: curseur sur l'équipe {want + 1}" if party else f"box goto: curseur en {_place(game, want)}"
     return "box goto: pas arrivé après 60 appuis : regarde l'image"
 
 

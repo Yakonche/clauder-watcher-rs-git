@@ -47,7 +47,8 @@ fn dev_config() -> &'static Value {
     CFG.get_or_init(|| {
         std::fs::read_to_string(root().join("dev.json"))
             .ok()
-            .and_then(|s| serde_json::from_str(&s).ok())
+            // (a BOM at the start, as Notepad or PowerShell's utf8 write it, is not JSON: dropped first)
+            .and_then(|s| serde_json::from_str(s.trim_start_matches('\u{feff}')).ok())
             .unwrap_or(Value::Null)
     })
 }

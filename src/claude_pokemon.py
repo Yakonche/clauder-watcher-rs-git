@@ -40,22 +40,27 @@ def main():
     if args[:1] == ["--server"]:
         import server
         server.serve()
-    elif args[:1] == ["--play"]:
+        return
+    if args[:1] == ["--play"]:
         import play
         play.main(args[1:])
-    elif args[:1] == ["--prepare"]:
+        return
+    if args[:1] == ["--prepare"]:
         import agent
         print(agent.agent_dir(args[1]))
-    elif args[:1] == ["--games"]:
+        return
+    if args[:1] == ["--games"]:
         import agent
         print(json.dumps(agent.games_menu(), ensure_ascii=False))
-    elif args[:1] == ["--covers"]:
+        return
+    if args[:1] == ["--covers"]:
         import covers
         covers.main(args[1:])
-    elif args[:1] == ["--selftest"]:
+        return
+    if args[:1] == ["--selftest"]:
         selftest()
-    else:
-        sys.exit(__doc__)
+        return
+    sys.exit(__doc__)
 
 
 if __name__ == "__main__":
