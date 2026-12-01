@@ -7,8 +7,16 @@ import games
 import menus
 import numpy as np
 
-from ram3_base import decode, fr_rom_mapsec
+from ram3_base import CHAR_NEWLINE, EOS, GBA_ROM, decode, encode, fr_rom_mapsec
 from ram3_layouts import ITEM_SLOT, MAP_HEADER, REGION_MAP, SPRITE
+
+# FireRed / LeafGreen's map sections (pokefirered include/constants/region_map_sections.h): Kanto's and the Sevii
+# Islands' from MAPSEC_PALLET_TOWN to the last one, then MAPSEC_NONE (no section)
+FRLG_MAPSEC_FIRST = 0x58   # MAPSEC_PALLET_TOWN
+FRLG_MAPSEC_NONE = 0xC5
+# the region maps' grids: 4 maps (Kanto, Sevii Islands 1-3, 4-5, 6-7) x 2 layers (the map, the dungeons) x 15 rows
+# x 22 columns, a map section id per cell
+FRLG_SECTION_GRIDS = 4 * 2 * 15 * 22
 
 # a region map's cursor (menus.Menu): a free grid of cells, no wrap, left / right first; it takes 5 frames a cell and
 # goes on while the arrow is held, so a normal arrow press (held 10 frames) moves it 2 cells and a short one
@@ -183,26 +191,31 @@ class RegionMapMixin:
         return out
 
     def frlg_sections(self):
-        """FRLG: the ROM address of the region maps' section grids ([4 maps: Kanto, Sevii 1-3, 4-5, 6-7][2 layers: the
-        map, the dungeons][15][22] section ids 0x58..0xC4, 0xC5 nothing), the ROM's only run of 2640 such bytes; 0
-        when not found."""
+        """FRLG: the ROM address of the region maps' section grids (FRLG_SECTION_GRIDS: a map section id per cell,
+        FRLG_MAPSEC_FIRST to FRLG_MAPSEC_NONE), the ROM's only run of that many such bytes; 0 when not found."""
         if not hasattr(self, "_frlg_sections"):
-            m = re.search(rb"[\x58-\xc5]{2640}", self.rom_bytes())
-            self._frlg_sections = 0x08000000 + m.start() if m else 0
+            ids = re.escape(bytes([FRLG_MAPSEC_FIRST])) + b"-" + re.escape(bytes([FRLG_MAPSEC_NONE]))
+            m = re.search(b"[" + ids + b"]{%d}" % FRLG_SECTION_GRIDS, self.rom_bytes())
+            self._frlg_sections = GBA_ROM + m.start() if m else 0
         return self._frlg_sections
 
     def frlg_dungeon(self, sec):
-        """FRLG: (name, text) of a dungeon's preview on the Town Map (the ROM table {section u32, name, text} that
-        starts with Viridian Forest 0x7E and Mt. Moon 0x7F); ("", "") when it has none."""
+        """FRLG: (name, text) of a dungeon's preview on the Town Map (the ROM table of {section u32, name pointer,
+        text pointer}, 12 bytes an entry, that starts with Viridian Forest and Mt. Moon); ("", "") when it has
+        none."""
         if not hasattr(self, "_frlg_dungeons"):
             rom, self._frlg_dungeons = self.rom_bytes(), {}
-            m = re.search(rb"(?s)\x7e\x00\x00\x00.{8}\x7f\x00\x00\x00.{8}", rom)
+            first_two = re.compile(rb"""
+                \x7e\x00\x00\x00  .{8}   # MAPSEC_VIRIDIAN_FOREST (u32), then its name and text pointers
+                \x7f\x00\x00\x00  .{8}   # MAPSEC_MT_MOON (u32), the same
+                """, re.S | re.X)
+            m = first_two.search(rom)
             o = m.start() if m else len(rom)
             while o + 12 <= len(rom):
                 k, name, text = (int.from_bytes(rom[o + d:o + d + 4], "little") for d in (0, 4, 8))
-                if not 0x58 <= k <= 0xC5 or not self.rom_text(name):
+                if not FRLG_MAPSEC_FIRST <= k <= FRLG_MAPSEC_NONE or not self.rom_text(name):
                     break
-                p = text - 0x08000000
+                p = text - GBA_ROM
                 self._frlg_dungeons[k] = (self.rom_text(name), decode(rom[p:p + 300]) if 0 < p < len(rom) else "")
                 o += 12
         return self._frlg_dungeons.get(sec, ("", ""))
@@ -364,9 +377,11 @@ class RegionMapMixin:
             out["here"] = " ".join(decode(rom[ptrs[13]:ptrs[13] + 80]).split())
             texts = [p for k, p in enumerate(ptrs) if k != empty_at]
             lo, hi = min(texts) - 0x1000, max(texts) + 0x1000
-            for m in re.finditer(rb"[\x00\xfe]\xbc\xbb\xbe\xc1\xbf", rom[lo:hi]):   # (" BADGE" / "\nBADGE")
-                s = rom.rfind(b"\xff", lo, lo + m.start()) + 1
-                text = decode(rom[s:rom.index(b"\xff", s)])
+            # the word BADGE after a space or a line break, in the Gen 3 charset
+            badge = re.compile(b"[" + re.escape(encode(" ") + bytes([CHAR_NEWLINE])) + b"]" + re.escape(encode("BADGE")))
+            for m in badge.finditer(rom[lo:hi]):
+                s = rom.rfind(bytes([EOS]), lo, lo + m.start()) + 1   # (the sentence's start: after the previous EOS)
+                text = decode(rom[s:rom.index(bytes([EOS]), s)])
                 if text.rstrip().endswith((".", "!")):
                     out["badge"] = " ".join(text.split())
                     break

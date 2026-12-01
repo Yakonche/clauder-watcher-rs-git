@@ -1,7 +1,54 @@
 """The Game's dialogue: ./g text (A through messages, quoting them), the screen's settling, Gen 3's text
 printers and scripts. A mixin of server.Game (moved out of server.py as it was)."""
+import re
+
 import ram
 from opreg import GAME
+
+# a box line ending with one of these ends its sentence
+SENTENCE_END = tuple(".!?…:;»\"')]」』。！？")
+# a line starting with a speaker's name ("ARBITRE: Le vainqueur…", "PROF.ORME: Veux-tu…")
+SPEAKER = re.compile(r"^[A-ZÀ-ÖØ-Þ][A-ZÀ-ÖØ-Þé.'’ -]*:\s")
+
+
+def quote_lines(lines):
+    """The dialogue lines read (`./g text`'s "lu :") as running text: the games break their sentences over the box's
+    lines anywhere ("Le TENTACOOL" / "ennemi est K.O!"; Frontier trainers in capitals: "JE VAIS ETRE" / "INVINCIBLE"),
+    so a line goes on after a space; a word cut by a hyphen is joined back ("TOUR CEN-" / "DREE"). " / " only before
+    another speaker after a line with no end punctuation ("UNE MAUVIETTE" / "ARBITRE: Le vainqueur…"). (Measured on
+    5 000 quotes of the agents: the case of the words did not tell a sentence going on, mostly.)"""
+    out = lines[0] if lines else ""
+    for prev, nxt in zip(lines, lines[1:]):
+        out += line_join(prev, nxt) + nxt
+    return out
+
+
+def line_join(prev, nxt):
+    if prev.endswith("-") and prev[-2:-1].isalpha():
+        return ""
+    if SPEAKER.match(nxt) and not prev.endswith(SENTENCE_END):
+        return " / "
+    return " "
+
+
+def new_box_lines(prev, cur):
+    """Gen 1/2's message box between two reads (an A press between them): its two lines `cur` against `prev`. The
+    same box: nothing new; the same box whose second line printed since: that line. Scrolled up (its first line is
+    the second one before): only the second line is new. Else a new box: both lines, even one written the same as
+    before ("TOGEPI gagne / 178 Points EXP!" then "FOUINAR gagne / 178 Points EXP!": the second "178 Points EXP!" was
+    dropped while lines were compared with the last 4 read, as "lance" in "FOUINETTE / lance / CHARGE!")."""
+    if not cur:
+        return []
+    if not prev:
+        return cur
+    if cur == prev:
+        return []
+    if prev[1] and cur[0] == prev[1]:
+        return cur[1:]
+    if cur[0] == prev[0] and cur[1].startswith(prev[1]):
+        return cur[1:]   # (the box's second line printed since the last read)
+    # (a new box with the same first line: "JASMINE CHAMPION / veut se battre!" then "JASMINE CHAMPION / envoie")
+    return cur
 
 
 class TextMixin:
@@ -35,47 +82,55 @@ class TextMixin:
     @GAME.op("text", args=lambda c: (int(c.get("n", 20)),))
     def advance_text(self, n):
         """Press A through dialogue; the result also quotes what was said (the agent only sees the end)."""
-        self.said = []
+        self.said, self.box_rows = [], None
         res = self.advance_text3(n) if self.gen == 3 else self.advance_text12(n)
         if self.gen == 3 and res.startswith("menu/choice visible"):
             self.note_text(final=True)   # (the question above the menu: its printer has finished)
         if self.said:
-            quote = " / ".join(self.said)
+            quote = quote_lines(self.said)
             res += " | lu : " + (quote if len(quote) < 700 else "…" + quote[-700:])
         return res
 
     def note_text(self, final=False):
         """Remember the dialogue lines on screen, once each, in order (for advance_text)."""
-        if self.gen == 3:
-            # active printers; finished ones too while their box waits for A (a message's last paragraph: a field
-            # script's message box (window 0), a PokéNav call) or a menu waits under them (`final`: its question)
-            call = "EXECUTEMATCHCALL" in self.r.active_tasks()
-            box = final or call or (self.r.callback2() == self.r.s("CB2_OVERWORLD") & ~1 and self.script_running())
-            texts = self.r.texts(finished=True) if final and not self.r.lay.get("static") else self.r.texts()
-            lines = [ln.strip() for window, active, text in texts
-                     if active or (box and (call or window == 0)) for ln in text.split("\n") if ln.strip()]
-        else:
-            rows, t = self.r.screen_text(), self.r.tiles()
-            # the message box: text on rows 14 and 16, between the borders (full charset: "'s" is one tile)
-            if not rows[12].startswith("┌"):
-                lines = []
-            elif self.r.jp:  # one char per tile, ゛/゜ taken from the row above
-                lines = [rows[r][1:19] for r in (14, 16)]
-            else:
-                lines = ["".join(self.r.chars.get(t[r * 20 + c], "·") for c in range(1, 19)) for r in (14, 16)]
+        lines = self.printer_lines3(final) if self.gen == 3 else self.new_box_lines12()
         for ln in lines:
             if "│" in ln or "▶" in ln:  # a menu box (FIGHT/ITEM...), not dialogue
                 continue
             ln = ln.replace("·", " ").strip(" ▼")
-            # Gen 3 keeps every line of a scrolling message in the printer: compare with all of them;
-            # Gen 1/2 only see the box, where battle messages repeat ("used TACKLE!")
-            seen = self.said if self.gen == 3 else self.said[-4:]
-            if sum(ch.isalnum() for ch in ln) < 2 or ln in seen:
+            # (Gen 3 keeps every line of a scrolling message in the printer: compare with all of them; Gen 1/2's
+            # lines are already only the new ones of the box)
+            if sum(ch.isalnum() for ch in ln) < 2 or (self.gen == 3 and ln in self.said):
                 continue
             if self.said and ln.startswith(self.said[-1]):  # the same line, read while it was printing
                 self.said[-1] = ln
             else:
                 self.said.append(ln)
+
+    def printer_lines3(self, final):
+        """Gen 3: the text printers' lines. Active printers; finished ones too while their box waits for A (a
+        message's last paragraph: a field script's message box (window 0), a PokéNav call) or a menu waits under
+        them (`final`: its question)."""
+        call = "EXECUTEMATCHCALL" in self.r.active_tasks()
+        box = final or call or (self.r.callback2() == self.r.s("CB2_OVERWORLD") & ~1 and self.script_running())
+        texts = self.r.texts(finished=True) if final and not self.r.lay.get("static") else self.r.texts()
+        return [ln.strip() for window, active, text in texts
+                if active or (box and (call or window == 0)) for ln in text.split("\n") if ln.strip()]
+
+    def new_box_lines12(self):
+        """Gen 1/2: the lines of the message box (rows 14 and 16) not read yet, from what the box showed at the last
+        read (`box_rows`, one read per A press)."""
+        rows, t = self.r.screen_text(), self.r.tiles()
+        # the message box: text on rows 14 and 16, between the borders (full charset: "'s" is one tile)
+        if not rows[12].startswith("┌"):
+            cur = None
+        elif self.r.jp:  # one char per tile, ゛/゜ taken from the row above
+            cur = [rows[r][1:19] for r in (14, 16)]
+        else:
+            cur = ["".join(self.r.chars.get(t[r * 20 + c], "·") for c in range(1, 19)) for r in (14, 16)]
+        cur = cur and [ln.replace("·", " ").strip(" ▼") for ln in cur]
+        prev, self.box_rows = getattr(self, "box_rows", None), cur
+        return new_box_lines(prev, cur)
 
     def advance_text12(self, n):
         """Press A through dialogue up to n times; stop at menus (cursor ▶) or when the box closes."""

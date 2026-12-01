@@ -481,10 +481,32 @@ def addr(name, sym):
     return symbols(name)[sym][1]
 
 
+# The Game Boy's ROM banks. The CPU sees 32 KiB of the cartridge: $0000-$3FFF is always the file's first 16 KiB
+# (bank 0), $4000-$7FFF shows one other 16 KiB bank, the one the game switched in. A pointer in the ROM is such a CPU
+# address, its bank given apart (a `db BANK(label)` next to it, or the bank of the table holding it).
+GB_BANK_SIZE = 0x4000            # 16 KiB
+GB_SWITCHABLE = range(0x4000, 0x8000)   # the CPU addresses of the switched-in bank
+
+
+def gb_rom_offset(bank, address):
+    """The file offset of the CPU `address` while ROM `bank` is switched in: bank 0's addresses are the file's own;
+    $4000-$7FFF is `bank`'s first byte to its last, at bank x 16 KiB in the file."""
+    return address if address < GB_BANK_SIZE else bank * GB_BANK_SIZE + address - GB_BANK_SIZE
+
+
+def gb_bank_of(offset):
+    """The ROM bank a file offset is in (a pointer read there points into this same bank: tables and their texts)."""
+    return offset // GB_BANK_SIZE
+
+
+# national Pokédex sizes by generation
+NATIONAL_DEX = {1: 151, 2: 251, 3: 386, 4: 493, 5: 649}
+
+
 def rom_offset(name, sym):
-    """File offset of a ROM label (banked addresses 4000-7FFF)."""
+    """File offset of a ROM label (pret .sym: bank and CPU address; bank 0's labels, RAM ones too, as they are)."""
     bank, a = symbols(name)[sym]
-    return a if bank == 0 else bank * 0x4000 + (a - 0x4000)
+    return a if bank == 0 else gb_rom_offset(bank, a)
 
 
 PREFER_SIZE = {"SMENU": 0xC}

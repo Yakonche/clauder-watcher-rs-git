@@ -8,7 +8,8 @@ import numpy as np
 import games
 import mapart
 from layout import Layout
-from ram_base import (FACING_NAMES, HEAD_ROWS, KANTO_BADGES, TYPES, Reader, ball_state, cgb_rgb, exp_for, has_text,
+from ram_base import (NAME_NOT_SET,
+                      FACING_NAMES, HEAD_ROWS, KANTO_BADGES, TYPES, Reader, ball_state, cgb_rgb, exp_for, has_text,
                       head_png, rom_field, species_name, status_text, text_of, window_palette)
 
 # --- layouts: Gen 1's memory structures, named as pokered names them (macros/ram.asm, constants/) --------------------
@@ -132,7 +133,7 @@ class Gen1Reader(Reader):
         it was (French, for `./g state`)."""
         import game_options
         a = self.s("wOptions")
-        if self.rd(self.s("wPlayerName")) in (0x00, 0x50, 0xFF):
+        if self.rd(self.s("wPlayerName")) in NAME_NOT_SET:
             return None
         o = self.rd(a)
         if o & 0x0F == 1:
@@ -145,7 +146,7 @@ class Gen1Reader(Reader):
         game is loaded. wOptions: bits 0-3 the text delay (1 fast, 3 medium, 5 slow), bit 7 battle animation off,
         bit 6 battle style SET; Yellow also bits 4-5 the sound (mono, earphone 1-3) and wPrinterSettings."""
         import game_options
-        if self.rd(self.s("wPlayerName")) in (0x00, 0x50, 0xFF):
+        if self.rd(self.s("wPlayerName")) in NAME_NOT_SET:
             return None
         o = self.rd(self.s("wOptions"))
         values = {"text_speed": game_options.text_speed(o), "battle_scene": o >> 7 & 1, "battle_style": o >> 6 & 1}
@@ -472,7 +473,7 @@ class Gen1Reader(Reader):
     def player_icon(self):
         try:
             mem, s = self.mem, self.s
-            if (self.rd(s("wPlayerName")) in (0x00, 0x50, 0xFF) or not 0 < mem[s("wCurMapWidth")] <= 64
+            if (self.rd(s("wPlayerName")) in NAME_NOT_SET or not 0 < mem[s("wCurMapWidth")] <= 64
                     or not self.read_struct(SPRITE_DATA1, self.sprites)["picture_id"]):
                 return None
             facing = FACING_NAMES[mem[self.facing] & 0xC]
@@ -610,7 +611,7 @@ class Gen1Reader(Reader):
         """The window's Pokédex tab: {"owned", "seen"}, the flags as bytes (bit (number - 1), wPokedexOwned and
         wPokedexSeen just after it); None before a game is loaded (title screen, intro: no player name)."""
         mem, s = self.mem, self.s
-        if mem[s("wPlayerName")] in (0x00, 0x50, 0xFF) or mem[self.party_count] > 6:
+        if mem[s("wPlayerName")] in NAME_NOT_SET or mem[self.party_count] > 6:
             return None
         return {"owned": self.rds(s("wPokedexOwned"), 19), "seen": self.rds(s("wPokedexSeen"), 19)}
 
@@ -628,7 +629,7 @@ class Gen1Reader(Reader):
         the player first changes boxes (wCurrentBoxNum bit 7 clear), the others are empty: the first change empties
         them all in SRAM (what is there before is not a box). Western ROMs: 12 boxes of 20, Japanese: 8 of 30."""
         mem, s = self.mem, self.s
-        if mem[s("wPlayerName")] in (0x00, 0x50, 0xFF) or mem[self.party_count] > 6:
+        if mem[s("wPlayerName")] in NAME_NOT_SET or mem[self.party_count] > 6:
             return None
         cap, count = (30, 8) if self.jp else (20, 12)
         size = 2 + cap + BOX_MON.size * cap + 2 * self.name_len * cap

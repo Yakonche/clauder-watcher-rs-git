@@ -315,7 +315,7 @@ def _gb_word(rom, off):
 
 
 def _banked(bank, a):
-    return a if a < 0x4000 else bank * 0x4000 + (a - 0x4000)
+    return games.gb_rom_offset(bank, a)
 
 
 def gen1_pic_banks(name, rom):

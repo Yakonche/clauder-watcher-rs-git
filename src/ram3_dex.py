@@ -5,27 +5,53 @@ from functools import lru_cache
 
 import games
 import numpy as np
+import units
 
-from ram3_base import TYPES, decode, data_table
-from ram3_layouts import LIST_MENU, LIST_MENU_ITEM, POKEDEX_LIST_ITEM, POKEDEX_VIEW, SAVE_BLOCK2_HEAD, TASK
+from ram3_base import EOS, GBA_ROM, TYPES, decode, data_table
+from ram3_layouts import (LIST_MENU, LIST_MENU_ITEM, POKEDEX_ENTRY_HEAD, POKEDEX_ENTRY_SIZES, POKEDEX_LIST_ITEM,
+                          POKEDEX_VIEW, SAVE_BLOCK2_HEAD, TASK)
+
+# Species whose (height dm, weight hg) find gPokedexEntries in a ROM: the same numbers in every language build
+# (Bulbasaur, Ivysaur, Venusaur, Charmander, Pikachu)
+KNOWN_SIZES = {1: (7, 69), 2: (10, 130), 3: (20, 1000), 4: (6, 85), 25: (4, 60)}
+DEX_SIZE_AT = POKEDEX_ENTRY_HEAD.offset("height")   # the (height, weight) pair's place in an entry
+DEX_TEXT_MAX = 600   # bytes read for a Pokédex page (EOS-ended, ~150 letters): a bound, not the game's
+
+
+def size_bytes(dm, hg):
+    """The 4 bytes of a (height, weight) pair as an entry stores them (u16 each, little-endian)."""
+    return dm.to_bytes(2, "little") + hg.to_bytes(2, "little")
+
+
+# R/S/E's Pokédex search screen: sSearchOptions (pokeemerald src/pokedex.c), one struct SearchOption per criterion:
+# {options pointer (u32), the task data index of its cursor (u8), of its scroll offset (u8), the options' count (u16)}.
+# The ROM is searched for those six entries' numbers in a row, the pointers captured (they move between builds):
+SEARCH_OPTIONS = (   # (criterion, cursor's task data index, scroll's, options: ARRAY_COUNT(...) - 1)
+    ("name", 6, 7, 10),    # sDexSearchNameOptions: DON'T SPECIFY, ABC, DEF... (10)
+    ("color", 8, 9, 11),   # sDexSearchColorOptions
+    ("type1", 10, 11, 18),  # sDexSearchTypeOptions (the left type)
+    ("type2", 12, 13, 18),  # the same list (the right type)
+    ("order", 4, 5, 6),    # sDexOrderOptions
+    ("mode", 2, 3, 2))     # sDexModeOptions: HOENN, NATIONAL
+SEARCH_OPTIONS_PATTERN = re.compile(b"".join(
+    b"(....)" + bytes([cursor, scroll]) + count.to_bytes(2, "little") for _, cursor, scroll, count in SEARCH_OPTIONS),
+    re.S)
 
 
 class DexMixin:
     # Pokédex -----------------------------------------------------------------------------------
     def dex_entries(self):
-        """(ROM address, entry size) of gPokedexEntries {categoryName[12], height u16 +0xC (0.1 m), weight u16 +0xE
-        (0.1 kg), the text's pointer +0x10 (R/S: two pages +0x10 / +0x14), ...}: 0x20 bytes an entry in Emerald, 0x24
-        in R/S and FRLG, the national number its index; found by the heights and weights of entries 1..4 (7 / 69,
-        10 / 130, 20 / 1000, 6 / 85: the same in every language). (0, 0) when not found."""
+        """(ROM address, entry size) of gPokedexEntries (ram3_layouts.POKEDEX_ENTRY_HEAD: the national number its
+        index), found by the sizes of entries 1-4 (KNOWN_SIZES) one entry apart. (0, 0) when not found."""
         if hasattr(self, "_dex_entries"):
             return self._dex_entries
         self._dex_entries, rom = (0, 0), self.rom_bytes()
-        want = [bytes([h & 255, h >> 8, w & 255, w >> 8]) for h, w in ((7, 69), (10, 130), (20, 1000), (6, 85))]
-        at = rom.find(want[0])
+        want = [size_bytes(*KNOWN_SIZES[n]) for n in (1, 2, 3, 4)]
+        at = rom.find(want[0])   # (entry 1's size; entry 0 comes one entry before)
         while at >= 0 and not self._dex_entries[0]:
-            for size in (0x20, 0x24):
+            for size in POKEDEX_ENTRY_SIZES:
                 if all(rom[at + size * k:at + size * k + 4] == w for k, w in enumerate(want)):
-                    self._dex_entries = (0x08000000 + at - 0xC - size, size)
+                    self._dex_entries = (GBA_ROM + at - DEX_SIZE_AT - size, size)
             at = rom.find(want[0], at + 1)
         return self._dex_entries
 
@@ -39,30 +65,26 @@ class DexMixin:
         return self._by_dex.get(nat, {})
 
     def dex_size(self, height, weight):
-        """Height and weight as the Pokédex writes them (French: metres and kg; English: feet / inches and lbs, with
-        the game's own rounding)."""
+        """Height (dm) and weight (hg) as the game's Pokédex page writes them: French metres and kg, English feet /
+        inches and lbs (units.imperial_of: the game's own conversion and rounding)."""
         if self.lang != "E":
-            return f"{height // 10},{height % 10} m", f"{weight // 10},{weight % 10} kg"
-        inches = height * 10000 // 254
-        inches += 10 if inches % 10 >= 5 else 0
-        lbs = weight * 100000 // 4536
-        lbs += 10 if lbs % 10 >= 5 else 0
-        return f"{inches // 120}'{inches % 120 // 10:02d}\"", f"{lbs // 100}.{lbs // 10 % 10} lbs."
+            return units.metric_text(height, weight)
+        return units.imperial_text(*units.imperial_of(height, weight))
 
     def dex_entry(self, nat, owned=True):
         """A Pokédex entry: {"category", "height", "weight", "pages": [text...]} (a species only seen: the game shows
         ????? and no text)."""
         table, size = self.dex_entries()
-        rom, o = self.rom_bytes(), table - 0x08000000 + size * nat
-        if not table or not owned or not 0 < nat <= 386:
+        rom, o = self.rom_bytes(), table - GBA_ROM + size * nat
+        if not table or not owned or not 0 < nat <= games.NATIONAL_DEX[3]:
             return {"category": "?????", "height": "???", "weight": "???", "pages": []}
-        cat = decode(rom[o:o + 12]).strip() + (" POKéMON" if self.lang == "E" else "")
-        height, weight = self.dex_size(rom[o + 12] | rom[o + 13] << 8, rom[o + 14] | rom[o + 15] << 8)
+        e = POKEDEX_ENTRY_HEAD.read(rom, o)
+        cat = decode(e["categoryName"]).strip() + (" POKéMON" if self.lang == "E" else "")
+        height, weight = self.dex_size(e["height"], e["weight"])
         pages = []
-        for k in range(2 if self.lay.get("static") else 1):
-            p = int.from_bytes(rom[o + 16 + 4 * k:o + 20 + 4 * k], "little") - 0x08000000
-            if 0 < p < len(rom):
-                pages.append(decode(rom[p:p + 400]).strip())
+        for p in [e["description"], e["description2"]][:2 if self.lay.get("static") else 1]:   # (R/S: two pages)
+            if 0 < p - GBA_ROM < len(rom):
+                pages.append(decode(rom[p - GBA_ROM:p - GBA_ROM + 400]).strip())
         return {"category": cat, "height": height, "weight": weight, "pages": pages}
 
     def dex_search_options(self):
@@ -72,13 +94,13 @@ class DexMixin:
         options list is {description pointer, title pointer} an entry. [] when not found."""
         if not hasattr(self, "_dex_search"):
             rom, out = self.rom_bytes(), []
-            m = re.search(rb"(?s)(....)\x06\x07\x0a\x00(....)\x08\x09\x0b\x00(....)\x0a\x0b\x12\x00(....)\x0c\x0d\x12\x00"
-                          rb"(....)\x04\x05\x06\x00(....)\x02\x03\x02\x00", rom)
-            for k, n in enumerate((10, 11, 18, 18, 6, 2)) if m else ():
-                p = int.from_bytes(m.group(k + 1), "little") - 0x08000000
+            m = SEARCH_OPTIONS_PATTERN.search(rom)
+            for k, (_, cursor, scroll, count) in enumerate(SEARCH_OPTIONS if m else ()):
+                p = int.from_bytes(m.group(k + 1), "little") - GBA_ROM   # (that option's list of texts)
+                # (an option: {description pointer, title pointer}, 8 bytes; the title shown in the list)
                 texts = [self.rom_text(int.from_bytes(rom[p + 8 * j + 4:p + 8 * j + 8], "little")) or "?"
-                         for j in range(n)] if 0 < p < len(rom) - 8 * n else []
-                out.append(((6, 8, 10, 12, 4, 2)[k], (7, 9, 11, 13, 5, 3)[k], texts))
+                         for j in range(count)] if 0 < p < len(rom) - 8 * count else []
+                out.append((cursor, scroll, texts))
             self._dex_search = out if all(t for _, _, t in out) else []
         return self._dex_search
 
@@ -537,44 +559,73 @@ class DexMixin:
 
 
 # the Pokédex's pages (the window's bubble) ----------------------------------------------------------------------------
-# FireRed / LeafGreen's DexScreen_PrintMonCategory copies the category up to a byte (ldrb r0, [r5]; cmp r0, #<byte>;
-# beq): 0x00, the space, in English FireRed 1.0 ("POISON PIN" shows "POISON POKéMON"), 0xFF in the French builds
-# and in Ultra Violet (patched). Found by its code, the two compared bytes captured.
-_FRLG_CATEGORY_LOOP = re.compile(re.escape(bytes.fromhex("0006002814d02878")) + b"(.)" +
-                                 re.escape(bytes.fromhex("281bd0694609190831281900780870601c0006040e28190078")) +
-                                 b"(.)" + re.escape(bytes.fromhex("280ed0")), re.S)
+# FireRed / LeafGreen's DexScreen_PrintMonCategory (pokefirered src/pokedex_screen.c) copies the category into a
+# buffer up to a byte: 0x00 (the space) in English FireRed 1.0 ("POISON PIN" shows "POISON POKéMON"), EOS (0xFF) in
+# the French builds and in Ultra Violet (patched). Found by its code, the two compared bytes captured. THUMB code (two
+# bytes an instruction, little-endian: "0006" is the instruction 0x0600):
+_FRLG_CATEGORY_LOOP = re.compile(rb"""
+    \x00\x06    # lsls r0, r0, #24        ; r0 << 24: a u8 argument in the top byte
+    \x00\x28    # cmp  r0, #0             ; zero?
+    \x14\xd0    # beq  (past the loop)
+    \x28\x78    # ldrb r0, [r5, #0]       ; r0 = category[0]  (r5: the category, r4: i = 0)
+    (.) \x28    # cmp  r0, #<stop>        ; the byte the copy stops at                                   -> group 1
+    \x1b\xd0    # beq  (past the loop)
+    \x69\x46    # mov  r1, sp             ; the buffer on the stack...
+    \x09\x19    # adds r1, r1, r4         ; ... + i
+    \x08\x31    # adds r1, #8             ; ... + 8
+    \x28\x19    # adds r0, r5, r4         ; &category[i]
+    \x00\x78    # ldrb r0, [r0, #0]
+    \x08\x70    # strb r0, [r1, #0]       ; buffer[i] = category[i]
+    \x60\x1c    # adds r0, r4, #1         ; i + 1 ...
+    \x00\x06    # lsls r0, r0, #24
+    \x04\x0e    # lsrs r4, r0, #24        ; ... as a u8: i = (i + 1) & 0xFF
+    \x28\x19    # adds r0, r5, r4
+    \x00\x78    # ldrb r0, [r0, #0]       ; category[i]
+    (.) \x28    # cmp  r0, #<stop>        ; the same byte, at the loop's end                              -> group 2
+    \x0e\xd0    # beq  (past the loop)
+    """, re.S | re.X)
+# gSpeciesInfo (pokefirered struct SpeciesInfo, base stats): 28 bytes a species, its types at +6 / +7, found by the
+# first two species' stats (HP, Attack, Defense, Speed, Sp. Atk, Sp. Def, type 1, type 2), in every build
+SPECIES_INFO_SIZE = 28
+SPECIES_INFO_TYPES = 6
+BULBASAUR_STATS = bytes([45, 49, 49, 45, 65, 65, 12, 3])   # (types 12 GRASS, 3 POISON: TYPES)
+IVYSAUR_STATS = bytes([60, 62, 63, 60, 80, 80, 12, 3])
+NUM_SPECIES = 412   # internal species numbers (1-411, with the 25 unused "?" slots between Celebi and Treecko)
 
 
 def _dex_table(rom):
     """(file offset, entry size) of gPokedexEntries in a GBA ROM, by content (the language builds move it): entries
-    1, 2, 25 have the heights / weights 7 / 69, 10 / 130, 4 / 60 (+0xC, the same in every language) and a text
-    pointer in the ROM (+0x10); 0x20 bytes an entry in Emerald, 0x24 in R/S and FR/LG. None when not found."""
-    at = rom.find(b"\x07\x00\x45\x00")
+    1, 2, 25 have the sizes of KNOWN_SIZES and entry 1 a text pointer into the ROM. None when not found."""
+    first = size_bytes(*KNOWN_SIZES[1])
+    at = rom.find(first)
     while at >= 0:
-        for size in (0x20, 0x24):
-            base = at - 0xC - size
-            if not (base >= 0 and all(rom[base + size * n + 0xC:base + size * n + 0x10] == bytes([h, 0, w & 255, w >> 8])
-                                      for n, h, w in ((2, 10, 130), (25, 4, 60)))):
+        for size in POKEDEX_ENTRY_SIZES:
+            base = at - DEX_SIZE_AT - size   # (entry 0's start)
+            sizes_ok = base >= 0 and all(rom[base + size * n + DEX_SIZE_AT:base + size * n + DEX_SIZE_AT + 4]
+                                         == size_bytes(*KNOWN_SIZES[n]) for n in (2, 25))
+            if not sizes_ok:
                 continue
-            p = int.from_bytes(rom[base + size + 0x10:base + size + 0x14], "little") - 0x08000000
-            if 0 < p < len(rom) and base + 387 * size <= len(rom):
+            p = POKEDEX_ENTRY_HEAD.get(rom, "description", base + size) - GBA_ROM
+            if 0 < p < len(rom) and base + (games.NATIONAL_DEX[3] + 1) * size <= len(rom):
                 return base, size
-        at = rom.find(b"\x07\x00\x45\x00", at + 1)
+        at = rom.find(first, at + 1)
     return None
 
 
 def _dex_types(rom):
-    """Internal species number -> its types (TYPES names) from the ROM's base stats (gSpeciesInfo: 28 bytes a
-    species, types +6 / +7), found by Bulbasaur's and Ivysaur's stats; {} when not found."""
-    at = rom.find(bytes([45, 49, 49, 45, 65, 65, 12, 3]))
-    while at >= 28 and rom[at + 28:at + 36] != bytes([60, 62, 63, 60, 80, 80, 12, 3]):
-        at = rom.find(bytes([45, 49, 49, 45, 65, 65, 12, 3]), at + 1)
-    if at < 28:
+    """Internal species number -> its types (TYPES names) from the ROM's base stats (gSpeciesInfo: SPECIES_INFO_SIZE
+    bytes a species), found by Bulbasaur's and Ivysaur's stats; {} when not found."""
+    at = rom.find(BULBASAUR_STATS)
+    next_one = lambda at: rom[at + SPECIES_INFO_SIZE:at + SPECIES_INFO_SIZE + len(IVYSAUR_STATS)]   # noqa: E731
+    while at >= SPECIES_INFO_SIZE and next_one(at) != IVYSAUR_STATS:
+        at = rom.find(BULBASAUR_STATS, at + 1)
+    if at < SPECIES_INFO_SIZE:
         return {}
-    base = at - 28
+    base = at - SPECIES_INFO_SIZE   # (species 0's entry)
     out = {}
-    for sp in range(1, 412):
-        t1, t2 = rom[base + 28 * sp + 6], rom[base + 28 * sp + 7]
+    for sp in range(1, NUM_SPECIES):
+        types_at = base + SPECIES_INFO_SIZE * sp + SPECIES_INFO_TYPES
+        t1, t2 = rom[types_at], rom[types_at + 1]
         if t1 < len(TYPES) and t2 < len(TYPES):
             out[sp] = [TYPES[t1]] if t1 == t2 else [TYPES[t1], TYPES[t2]]
     return out
@@ -584,26 +635,26 @@ def _internal_numbers():
     """dex_entries (FR/LG): national Pokédex number (1..386) -> the first internal species number (data/gen3)."""
     internal = {}
     for i, e in enumerate(data_table("species")):
-        if 0 < (e.get("national_dex_number") or 0) <= 386:
+        if 0 < (e.get("national_dex_number") or 0) <= games.NATIONAL_DEX[3]:
             internal.setdefault(e["national_dex_number"], i)
     return internal
 
 
 def _entry_texts(rom, o, count):
-    """dex_entries: the text pages (`count` pointers at +0x10) of the gPokedexEntries entry at file offset o, decoded."""
-    pages = []
-    for k in range(count):
-        p = int.from_bytes(rom[o + 0x10 + 4 * k:o + 0x14 + 4 * k], "little") - 0x08000000
-        if 0 < p < len(rom):
-            pages.append(decode(rom[p:p + 600]))
+    """dex_entries: the text pages (`count` pointers: description, description2) of the gPokedexEntries entry at
+    file offset o, decoded."""
+    e, pages = POKEDEX_ENTRY_HEAD.read(rom, o), []
+    for p in [e["description"], e["description2"]][:count]:
+        if 0 < p - GBA_ROM < len(rom):
+            pages.append(decode(rom[p - GBA_ROM:p - GBA_ROM + DEX_TEXT_MAX]))
     return pages
 
 
 @lru_cache(None)
 def dex_entries(name):
     """The game's own Pokédex pages for the window's bubble (pokedex.py), from the ROM file alone: {"lang", "show":
-    {"seen": [], "caught": [...]}, "entries": {national number: {"category", "height" (dm), "weight" (hg),
-    "imperial" (English: [inches, pounds x 10] as the game converts and rounds them), "types" (FR/LG), "text"}}}.
+    {"seen": [], "caught": [...]}, "entries": {national number: {"category", the size (units.size: "height" dm,
+    "weight" hg, "imperial", "own"), "types" (FR/LG), "text"}}}.
     What the game shows (pret's PrintMonInfo / DexScreen_DrawMonDexPage, checked on screenshots): a species only seen
     has "?????", "???" height and weight and no text; a caught one everything. FR/LG's list also writes a caught
     species' types (none for one only seen); R/S/E show no types. R/S have two text pages (joined here), Emerald and
@@ -625,23 +676,18 @@ def dex_entries(name):
             types = _dex_types(rom)
             internal = _internal_numbers()
         entries = {}
-        for n in range(1, 387):
+        for n in range(1, games.NATIONAL_DEX[3] + 1):
             o = base + size * n
-            cat = rom[o:o + 12].split(b"\xff")[0]
+            head = POKEDEX_ENTRY_HEAD.read(rom, o)
+            cat = head["categoryName"].split(bytes([EOS]))[0]
             if cut_at_space:
-                cat = cat.split(b"\x00")[0]
+                cat = cat.split(b"\x00")[0]   # (0x00: the space; see _FRLG_CATEGORY_LOOP)
             text = "\n".join(_entry_texts(rom, o, 2 if g["game3"] == "rs" else 1))
             if english:   # (an English line ending in a hyphen ends a compound's first word: "well-" "developed";
                 # "fine--but durable--" "thread": a dash)
                 text = re.sub(r"(?<=\w)(--?)\n(?=\w)", r"\1", text)
-            height, weight = rom[o + 0xC] | rom[o + 0xD] << 8, rom[o + 0xE] | rom[o + 0xF] << 8
-            e = {"category": decode(cat).strip(), "height": height, "weight": weight, "text": lang.tidy(text)}
-            if english:   # (pret PrintMonHeight / PrintMonWeight: tenths of an inch, hundredths of a pound, rounded)
-                inches = height * 10000 // 254
-                inches += 10 if inches % 10 >= 5 else 0
-                lbs = weight * 100000 // 4536
-                lbs += 10 if lbs % 10 >= 5 else 0
-                e["imperial"] = [inches // 120 * 12 + inches % 120 // 10, lbs // 10]
+            e = {"category": decode(cat).strip(), **units.size(dm=head["height"], hg=head["weight"]),
+                 "text": lang.tidy(text)}
             if frlg and types.get(internal.get(n)):
                 e["types"] = types[internal[n]]
             entries[n] = e

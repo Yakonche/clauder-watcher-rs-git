@@ -23,12 +23,15 @@ The lists, as each game's Pokédex has them:
 
 The entries (the window's bubble: what the game's own Pokédex page says of a species), in dex.json too:
     "entries": [None, {"category": {"F", "E"(, "J")}, "height": decimetres, "weight": hectograms,
-                       "imperial": [inches, pounds x 10] (a ROM that stores them so: shown as is in English),
+                       "imperial": [inches, tenths of a pound] (always: the window converts nothing),
                        "types": [...], "text": {"F", "E"(, "J")}} | None per national number],
     "show": {"seen": [fields], "caught": [fields]}   (what the game's page shows of a species only seen / caught)
 Each generation's reader module has `dex_entries(game name)`: the ROM alone (no emulator), its own language:
     {"lang": "F" / "E" / "J", "show": {...}, "entries": {national number: {"category": str (the word alone, as
-     the ROM writes it: "GRAINE"), "height", "weight"(, "imperial"), "types"?, "text": str (one paragraph)}}}
+     the ROM writes it: "GRAINE"), the size (units.size: "height", "weight", "imperial", "own"), "types"?, "text":
+     str (one paragraph)}}}
+The size the game itself gives wins over a converted one: the other-language ROM's own pair replaces this one's
+worked-out pair (`take_own_size`).
 None when not readable. The same game in the other language (PAIRS, the DS pairs), when its ROM is there, gives
 the other language's category and text.
 """
@@ -42,8 +45,8 @@ import icons
 import lang
 import rom4
 
-VERSION = 3
-NATIONAL = {1: 151, 2: 251, 3: 386, 4: 493, 5: 649}
+VERSION = 4   # (4: "imperial" always given, units.size)
+NATIONAL = games.NATIONAL_DEX
 _BOOKS = {}   # game -> {"file", "size", "regional", "masks": {list: bit mask}} (the written book, its masks)
 # where each generation's `dex_entries` is
 READERS = {1: "ram", 2: "ram", 3: "ram3", 4: "ram4", 5: "ram5"}
@@ -70,6 +73,17 @@ def _entries_of(name, gen):
         return None
 
 
+def take_own_size(row, got):
+    """The size pair (metric, imperial) the other-language ROM gives as the game's own, where this one's was worked
+    out (units.size's "own"): French Red's sizes in feet and pounds are the English Red's, as that game shows them."""
+    if "imperial" in got.get("own", ()) and "imperial" not in row.get("own", ()):
+        row["imperial"] = got["imperial"]
+        row.setdefault("own", []).append("imperial")
+    if "metric" in got.get("own", ()) and "metric" not in row.get("own", ()):
+        row["height"], row["weight"] = got["height"], got["weight"]
+        row.setdefault("own", []).append("metric")
+
+
 def _entries(game, size):
     """dex.json's "entries" and "show": this ROM's, the other language's category and text from its pair."""
     mine = _entries_of(game.name, game.gen)
@@ -83,6 +97,7 @@ def _entries(game, size):
         if not 0 < n <= size or not e:
             continue
         row = {k: e[k] for k in ("height", "weight", "imperial", "types") if e.get(k) is not None}
+        row["own"] = list(e.get("own") or [])   # (a copy: the readers' entries are cached)
         row["category"], row["text"] = {}, {}
         for src in (mine, theirs):
             got = ((src or {}).get("entries") or {}).get(n) or ((src or {}).get("entries") or {}).get(str(n)) or {}
@@ -93,8 +108,8 @@ def _entries(game, size):
                 row["category"].setdefault(code, got["category"])
             if got.get("text"):
                 row["text"].setdefault(code, got["text"])
-            if code == "E" and got.get("imperial") and "imperial" not in row:
-                row["imperial"] = got["imperial"]   # (the English ROM's own feet and pounds)
+            take_own_size(row, got)
+        row.pop("own", None)
         out[n] = row
     return out, mine.get("show") or {"seen": [], "caught": ["category", "height", "weight", "types", "text"]}
 

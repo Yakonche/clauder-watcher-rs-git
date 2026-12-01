@@ -5,6 +5,7 @@ import numpy as np
 import games
 import lang
 import rom4
+import units
 from ds_boxes import personal_files
 from ds_layouts import PERSONAL
 
@@ -41,12 +42,7 @@ def dex_category(s):
     return " ".join(re.sub(r"(?i)\bpok[ée]mon\b", " ", s or "").split())
 
 
-def dex_imperial(height, weight):
-    """[total inches, pounds x 10] from an English page's "2’04”" and "15.2 lbs."; None for metric ones."""
-    import re
-    h = re.fullmatch(r"\s*(\d+)['’](\d+)[\"”]\s*", height or "")
-    w = re.fullmatch(r"\s*(\d+)\.(\d) lbs\.\s*", weight or "")
-    return [int(h[1]) * 12 + int(h[2]), int(w[1]) * 10 + int(w[2])] if h and w else None
+dex_imperial = units.imperial_from_page   # (the name ram4 re-exports)
 
 
 def dex_pages(name, files, read, size, sizes, types):
@@ -63,13 +59,12 @@ def dex_pages(name, files, read, size, sizes, types):
             return None
     entries = {}
     for n in range(1, size + 1):
-        e = {"category": dex_category(cats[n]), "height": int(sizes[n][0]), "weight": int(sizes[n][1]),
+        # (the numbers: decimetres and hectograms; an English page's own feet and pounds kept as they are shown)
+        e = {"category": dex_category(cats[n]),
+             **units.size(dm=int(sizes[n][0]), hg=int(sizes[n][1]), shown=dex_imperial(heights[n], weights[n])),
              "text": lang.tidy(texts[n])}
         if n < len(types) and types[n]:
             e["types"] = types[n]
-        imperial = dex_imperial(heights[n], weights[n])
-        if imperial:
-            e["imperial"] = imperial
         entries[n] = e
     return {"lang": games.GAMES[name].get("lang") or "E", "show": DEX_SHOW, "entries": entries}
 
@@ -107,4 +102,4 @@ def dex_read(name, data, zk, balls):
     types = [[balls.TYPES4[t] for t in dict.fromkeys(PERSONAL[4].get(f, "types"))
               if t < len(balls.TYPES4)]
              if len(f) > 8 else [] for f in personal_files(name)]
-    return dex_pages(name, rom4.narc(data), rom4.strings, 493, list(zip(hs, ws)), types)
+    return dex_pages(name, rom4.narc(data), rom4.strings, games.NATIONAL_DEX[4], list(zip(hs, ws)), types)

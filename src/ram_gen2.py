@@ -6,7 +6,8 @@ import numpy as np
 import games
 import mapart
 from layout import Layout
-from ram_base import (FACING_NAMES, JOHTO_BADGES, KANTO_BADGES, TYPES, Reader, ball_state, cgb_rgb, exp_for, has_text,
+from ram_base import (NAME_NOT_SET,
+                      FACING_NAMES, JOHTO_BADGES, KANTO_BADGES, TYPES, Reader, ball_state, cgb_rgb, exp_for, has_text,
                       head_png, species_name, status_text, text_of)
 
 # --- layouts: Gen 2's memory structures, named as pokecrystal names them (macros/ram.asm, constants/) ----------------
@@ -195,7 +196,7 @@ class Gen2Reader(Reader):
     def save_loaded(self):
         """A game is being played (not the title screen, the intro): the player has a name and a sane team count."""
         first = self.rd(self.s("wPlayerName"))
-        return first not in (0x00, 0x50, 0xFF) and self.rd(self.party_count) <= 6
+        return first not in NAME_NOT_SET and self.rd(self.party_count) <= 6
 
     def gs_crystal(self):
         return str(games.GAMES[self.name].get("header") or "").startswith("PM_CRYSTAL")

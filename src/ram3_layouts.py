@@ -53,6 +53,22 @@ BATTLE_POKEMON = Layout(
     ("experience", 0x44, "u32"), ("personality", 0x48, "u32"), ("status1", 0x4C, "u32"), ("status2", 0x50, "u32"),
     ("otId", 0x54, "u32"))
 
+# the Pokédex's entries in the ROM -------------------------------------------------------------------------------------
+# gPokedexEntries: a struct PokedexEntry per national number (entry 0 unused), read up to the text pointers. Emerald
+# (pokeemerald include/pokedex.h): one description, 0x20 bytes an entry; Ruby / Sapphire (pokeruby: descriptionPage1,
+# descriptionPage2) and FireRed / LeafGreen (pokefirered: description, unusedDescription): two, 0x24 bytes. Then the
+# size page's scales and offsets (not read).
+POKEDEX_ENTRY_HEAD = Layout(
+    "struct PokedexEntry (pokeemerald / pokeruby / pokefirered include/pokedex.h), head", 0x18,
+    ("categoryName", 0x00, "bytes", 12),   # the category's word, EOS-ended when shorter ("SEED")
+    ("height", 0x0C, "u16"),               # decimetres
+    ("weight", 0x0E, "u16"),               # hectograms
+    ("description", 0x10, "u32"),          # the text's ROM address (GBA_ROM + its file offset); R/S: the first page
+    ("description2", 0x14, "u32"))         # R/S: the second page; FR/LG: unused; Emerald: not a pointer
+POKEDEX_ENTRY_SIZES = (0x20,   # Emerald
+                       0x24)   # Ruby / Sapphire, FireRed / LeafGreen
+
+
 # the save blocks ------------------------------------------------------------------------------------------------------
 # struct SaveBlock1's head (include/global.h): the player's position and the map's location (struct WarpData); the
 # rest (money, bag, flags, vars...) moves by family: ram3_base.LAYOUT

@@ -97,7 +97,12 @@ must not read it: the window passes `claudeMdExcludes` for this file (keep it th
   no file over ~1500 lines (2000 hard); no function nested deeper than 3 block levels (if/for/while/with/try,
   closures in Rust; the body is level 0; an `elif` counts as a level): extract named helpers, use guard returns,
   tables instead of if/elif chains. Memory structures go in a `Layout` named after the game's sources, not as
-  offsets in the code. A new `./g` op is registered with `opreg` (a decorator), not added to a chain. A cursor that
+  offsets in the code. No bare game byte either: a text code, a charset byte, a map section, a bound is a named
+  constant with pret's name (`ram_base.TX_END` "@", `DEX_END`, `ram3_base.EOS`, `EXT_CTRL_CODE_ARGS`...) or a
+  comment saying what it is; a byte pattern searched in a ROM (code or data) is a `re.X` pattern with the
+  instruction or field of each byte beside it (`ram.GEN2_SKIP_SIZE_CODE`, `ram3_dex._FRLG_CATEGORY_LOOP`); Game
+  Boy pointers go through `games.gb_rom_offset` / `gb_bank_of`, GBA ones subtract `ram3_base.GBA_ROM`. Sizes
+  (height, weight) are made one dict by `units.size` when the ROM is read; nothing converts them later. A new `./g` op is registered with `opreg` (a decorator), not added to a chain. A cursor that
   moves to a target goes through `menus` (plan / drive). Refactors are proven with A/B harnesses: the old and new
   code run on hundreds of save states, every op answer, screen hash and frame count compared (Crystal: pin the wall
   clock, PyBoy's RTC reads the real time at C level).
@@ -1024,6 +1029,12 @@ Sky (European ROM):
   method changes). Test `CLAUDE_POKEMON_TRANSLATE_TEST="fr|text||en|texte"`.
 - Gen 4 chars: 0x1DF raised "e", 0x1A5 raised "er", 0x1A4 "o" of N° (French ROMs only). Control 0xFFFE 0x0203 (x pixels,
   move pen) rendered as a space.
+- `./g text`'s "lu :" (Gen 1-3, `game_text.quote_lines`): box lines joined with a space (the games cut sentences
+  anywhere; Frontier trainers shout in capitals, so case says nothing), a hyphen-cut word joined back ("CEN-DREE"),
+  " / " only before "NAME: …" after a line with no end punctuation. Measured on 5 000 agent quotes (Crystal,
+  Emerald): −9 % characters. Gen 1/2 new lines come from the box against the previous read (`new_box_lines`:
+  same, scrolled, second line printed, else a new box), not from the last 4 lines read: that dropped a repeated line
+  ("lance", Fouinar's "178 Points EXP!"). Tests `tests/test_text.py`.
 
 ### Recording and replay
 - `journal.py`, `states/<game>/replay/`: only games with no `autosave.state` at first start. Per session `NNNN.log`
@@ -1043,8 +1054,12 @@ Sky (European ROM):
   SaveBlock2 +0x28/+0x5C; Gen 4 after 0xBEEFCAFE +4/+0x44; Gen 5 +8 caught then 4 seen arrays (OR them). National mode:
   Gen 3 flag, D/P/Pt byte, else a species seen outside the regional list. `./g dex [national|regional] [pris]`
   (`pokedex.text`): counts, missing species by the game's current numbering.
-- `dex_entries(name)` per gen (ROM only, None on failure). Gen 2 entry bank read from `GetDexEntryPointer` code. EN Gen
-  1-3 heights/weights kept as `imperial`. `DEX_KEEP_HYPHEN` keeps real compounds. `show`: Gen 1/2 seen = category; Gen
+- `dex_entries(name)` per gen (ROM only, None on failure). Gen 2 entry bank read from `GetDexEntryPointer` code. Sizes:
+  `units.size` (dm, hg, `imperial` [inches, lb10] always, `own`: the pair(s) the game itself gives). Only English
+  Gen 1/2 ROMs store imperial (metric worked out, exact factors, half up); the others metric (imperial as the
+  English Gen 3 games print it: `imperial_of`, their 4.536 hg a pound; DS English pages' own text). `pokedex`
+  merges the other-language ROM's own pair (`take_own_size`: English Red in French = Rouge's 6,9 kg, not 6,8 from
+  15.0 lbs). dex.rs only formats (dex.json VERSION 4). `DEX_KEEP_HYPHEN` keeps real compounds. `show`: Gen 1/2 seen = category; Gen
   3-5 seen = nothing; caught = all. TRAPs: RSE `hoenn_dex_number` >202 is national order; `icons.names(151)` =
   placeholder "??????????" (not fixed in icons.py); English FireRed cuts the category at the first space
   (`_FRLG_CATEGORY_LOOP`); Black's texts are the 2nd file, White's the 1st (D/P, HG/SS opposite).

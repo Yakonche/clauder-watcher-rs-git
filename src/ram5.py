@@ -1806,11 +1806,12 @@ def dex_entries(name):
 
             def size(f):
                 return lay.get(f, "height"), lay.get(f, "weight")
-            if data and len(base) > 649 and size(base[1]) == (7, 69):
+            national = games.NATIONAL_DEX[5]
+            if data and len(base) > national and size(base[1]) == (7, 69):   # (Bulbasaur: 7 dm, 69 hg)
                 sizes = [size(f) if len(f) >= end else (0, 0) for f in base]
                 types = [[balls.TYPES5[t] for t in dict.fromkeys(lay.get(f, "types")) if t < len(balls.TYPES5)]
                          if len(f) > 8 else [] for f in base]
-                got = ram4.dex_pages(name, rom4.narc(data), rom5.strings, 649, sizes, types)
+                got = ram4.dex_pages(name, rom4.narc(data), rom5.strings, national, sizes, types)
         except Exception:  # noqa: BLE001  (a ROM not understood: no pages, never an error for the book)
             got = None
         _dex[name] = got

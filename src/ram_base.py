@@ -30,6 +30,31 @@ for _i in range(10):
     CHARS[0xF6 + _i] = str(_i)
 
 
+# --- Gen 1 / 2 text codes ----------------------------------------------------------------------------------------
+# A Gen 1 / 2 text is a run of bytes, one per character (the charmaps of data/charmaps), with control codes among
+# them. The codes this code reads, by their names in pret's charmap.asm (pokered, pokecrystal) and
+# macros/scripts/text.asm:
+TX_END = 0x50       # "@": the end of every string (names, categories, Pokédex texts, menus)
+DEX_END = 0x5F      # "<DEXEND>": Gen 1's Pokédex texts end with it instead; the game prints a "." for it
+POKE = 0x54         # "#": the word "POKé" in one byte (Japanese ROMs: "<POKEMON>", ポケモン)
+SPACE = 0x7F        # " "
+NEXT = 0x4E         # "<NEXT>": go to the next line (the item descriptions' lines, Gen 2's Pokédex lines)
+DEX_LINE_BREAKS = {  # the codes that end a line in a Pokédex text (each becomes "\n")
+    0x49: "<PAGE>",  # Gen 1: the entry's second page (Gen 2's 0x49 is "<MOM>", never in a Pokédex text)
+    0x4E: "<NEXT>",
+    0x4F: "<LINE>",  # the box's second line
+    0x51: "<PARA>",  # a new paragraph (the box cleared)
+    0x55: "<CONT>",  # scroll one line up
+}
+TX_START = 0x00     # macros/scripts/text.asm `text`: the command that opens a text (the start of a `text_far` target)
+TX_FAR = 0x17       # `text_far label`: the text is elsewhere: TX_FAR, its CPU address (u16), its ROM bank
+# a name's first byte while the game has not written it yet: the cleared RAM (0x00, or 0xFF) or an empty name
+# (TX_END at once): no save loaded (the title screen, the intro)
+NAME_NOT_SET = (0x00, TX_END, 0xFF)
+ITEM_SLOTS = 256     # item ids are a byte; 0 is "no item": the tables read are for ids 1 to 255
+ITEM_DESC_MAX = 80   # bytes: an item description is 2 lines of 18 letters; no TX_END within this: not a text
+
+
 # each game's charset, read from its disassembly's charmap (data/charmaps): Western ROMs skip the kana that
 # share codes with letters; the French Gen 2 ROMs (no charmap of their own) take the French Gen 1 accents.
 CHARMAPS = {("E", 1): ["gen1_en.asm"], ("F", 1): ["gen1_fr.asm"], ("J", 1): ["gen1_jp.asm"],
@@ -61,10 +86,10 @@ def charset(name):
     for code, s in CHARS.items():  # what the charmaps leave out (box corners, PK MN, menu arrows...)
         if not jp or code in (0x79, 0x7A, 0x7B, 0x7C, 0x7D, 0x7E, 0xE1, 0xE2, 0xEC, 0xED, 0xEE):
             out.setdefault(code, s)
-    out[0x7F] = " "
+    out[SPACE] = " "
     out[0xED] = "▶"  # the Japanese charmap names the town map's ▲ first
     if not jp:
-        out[0x54] = "POKé"
+        out[POKE] = "POKé"
     _charsets[key] = out
     return out
 
@@ -115,7 +140,7 @@ def text_of(data, chars=None):
     chars = chars or CHARS
     s = ""
     for b in data:
-        if b == 0x50:
+        if b == TX_END:
             break
         s += chars.get(b, "?")
     return s
@@ -241,14 +266,14 @@ class Reader(GameReader):
         return layout.read(self.rds(a, layout.size))
 
     def rom_text_list(self, sym, count, size=None):
-        """Names stored back to back: fixed size, or 0x50-terminated when size is None."""
+        """Names stored back to back: fixed size, or each ended by TX_END ("@") when size is None."""
         o, out = games.rom_offset(self.name, sym), []
         for _ in range(count):
             if size:
                 out.append(text_of(self.rom[o:o + size], self.chars))
                 o += size
             else:
-                end = self.rom.index(0x50, o)
+                end = self.rom.index(TX_END, o)
                 out.append(text_of(self.rom[o:end], self.chars))
                 o = end + 1
         return out
@@ -301,8 +326,8 @@ class Reader(GameReader):
 
     def item_descs(self):
         """Item name -> its description in the ROM's language (the window's bag bubble). Gen 2: ItemDescriptions, a
-        pointer per item into the table's own bank, the text's lines parted by 0x4E and ended by 0x50. {} in Gen 1
-        (its items have no description) and when the ROM's symbols do not name the table."""
+        pointer per item (u16, a CPU address into the table's own bank), the text's lines parted by NEXT and ended by
+        TX_END. {} in Gen 1 (its items have no description) and when the ROM's symbols do not name the table."""
         if hasattr(self, "_item_descs"):
             return self._item_descs
         import lang
@@ -312,25 +337,30 @@ class Reader(GameReader):
         except (KeyError, OSError, ValueError):
             o = None
         if o is None and self.gen == 2:
-            # French Gold / Silver (symbols ported without it): as in the English ones, the table opens the
-            # second bank after the names', its first text right behind its 256 pointers
-            try:
-                guess = games.rom_offset(self.name, "ItemNames") + 0x8000
-                if guess % 0x4000 == 0 and self.rom[guess] | self.rom[guess + 1] << 8 == 0x4200:
-                    o = guess
-            except (KeyError, OSError, ValueError, IndexError):
-                pass
-        for i in range(1, 256) if o is not None else ():
-            p = self.rom[o + 2 * (i - 1)] | self.rom[o + 2 * (i - 1) + 1] << 8
-            a = o - o % 0x4000 + p - 0x4000
-            if not 0x4000 <= p < 0x8000 or a + 1 >= len(self.rom):
+            o = self.item_descs_ported()
+        for i in range(1, ITEM_SLOTS) if o is not None else ():
+            p = int.from_bytes(self.rom[o + 2 * (i - 1):o + 2 * i], "little")
+            a = games.gb_rom_offset(games.gb_bank_of(o), p)
+            if p not in games.GB_SWITCHABLE or a + 1 >= len(self.rom):
                 continue
-            raw = bytes(self.rom[a:a + 80]).split(b"\x50")[0]
+            raw = bytes(self.rom[a:a + ITEM_DESC_MAX]).split(bytes([TX_END]))[0]
             # (18 letters a line: words are cut there, capitals too: "POKé-" / "MON")
-            text = lang.tidy("\n".join(text_of(part, self.chars) for part in raw.split(b"\x4e")), narrow=True)
-            if text and len(raw) < 80:
+            text = lang.tidy("\n".join(text_of(part, self.chars) for part in raw.split(bytes([NEXT]))), narrow=True)
+            if text and len(raw) < ITEM_DESC_MAX:
                 self._item_descs.setdefault(self.item_name(i), text)
         return self._item_descs
+
+    def item_descs_ported(self):
+        """French Gold / Silver (symbols ported without ItemDescriptions): where the English ROMs have it, two banks
+        after ItemNames, at a bank's start, its first text right behind its 256 pointers (u16 each: the first
+        pointer is $4000 + 256 x 2 = $4200). None when the ROM is not so."""
+        try:
+            guess = games.rom_offset(self.name, "ItemNames") + 2 * games.GB_BANK_SIZE
+            first = int.from_bytes(self.rom[guess:guess + 2], "little")
+        except (KeyError, OSError, ValueError, IndexError):
+            return None
+        behind_256_pointers = games.GB_SWITCHABLE.start + 2 * 256
+        return guess if guess % games.GB_BANK_SIZE == 0 and first == behind_256_pointers else None
 
     def move_list(self, ids_at, pp_at=None):
         out = []

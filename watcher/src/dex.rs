@@ -600,30 +600,31 @@ fn title(s: &str) -> String {
         .join(" ")
 }
 
-/// The height as the panel's language writes it: metres in French ("0,7 m"), the English ROM's own feet and inches
-/// in English (2'04"; worked out from the metres when that ROM is metric).
+/// The height as the panel's language writes it: metres in French ("0,7 m"), feet and inches in English (2'04"). The
+/// numbers come ready from dex.json (src/units.py: decimetres, and inches as the English game shows them): nothing is
+/// converted here.
 fn height(e: &Value, lang: &str) -> Option<String> {
-    let dm = e["height"].as_f64()?;
+    let dm = e["height"].as_i64()?;
     Some(match lang {
         "en" => {
-            let inches = e["imperial"][0].as_f64().unwrap_or((dm * 3.937_008).round());
-            format!("Height {}'{:02}\"", (inches / 12.0).floor() as i64, (inches % 12.0) as i64)
+            let inches = e["imperial"][0].as_i64()?;
+            format!("Height {}'{:02}\"", inches / 12, inches % 12)
         }
-        "jp" => format!("たかさ {:.1}m", dm / 10.0),
-        _ => format!("Taille {} m", format!("{:.1}", dm / 10.0).replace('.', ",")),
+        "jp" => format!("たかさ {}.{}m", dm / 10, dm % 10),
+        _ => format!("Taille {},{} m", dm / 10, dm % 10),
     })
 }
 
-/// The weight: kilograms in French, the English ROM's own pounds in English.
+/// The weight: kilograms in French, pounds in English (hectograms and tenths of a pound from dex.json).
 fn weight(e: &Value, lang: &str) -> Option<String> {
-    let hg = e["weight"].as_f64()?;
+    let hg = e["weight"].as_i64()?;
     Some(match lang {
         "en" => {
-            let lb10 = e["imperial"][1].as_f64().unwrap_or((hg * 2.204_623).round());
-            format!("Weight {:.1} lbs", lb10 / 10.0)
+            let lb10 = e["imperial"][1].as_i64()?;
+            format!("Weight {}.{} lbs", lb10 / 10, lb10 % 10)
         }
-        "jp" => format!("おもさ {:.1}kg", hg / 10.0),
-        _ => format!("Poids {} kg", format!("{:.1}", hg / 10.0).replace('.', ",")),
+        "jp" => format!("おもさ {}.{}kg", hg / 10, hg % 10),
+        _ => format!("Poids {},{} kg", hg / 10, hg % 10),
     })
 }
 

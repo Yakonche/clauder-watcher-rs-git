@@ -155,23 +155,68 @@ def charmap():
     return table
 
 
+# --- Gen 3 text codes (pret pokeemerald charmap.txt, include/constants/characters.h) ---------------------------------
+EOS = 0xFF                  # the end of a string
+CHAR_NEWLINE = 0xFE
+LINE_BREAKS = (CHAR_NEWLINE,  # "\n": the next line
+               0xFA,        # CHAR_PROMPT_SCROLL ("\l"): waits for A, scrolls the box one line up
+               0xFB)        # CHAR_PROMPT_CLEAR ("\p"): waits for A, clears the box (a new paragraph)
+EXT_CTRL_CODE_BEGIN = 0xFC  # an extended control code follows (colour, sound, pause...), then its arguments
+PLACEHOLDER_BEGIN = 0xFD    # a placeholder follows (one byte: the player's name...), written out in RAM's buffers
+# The argument bytes after each extended control code: pret string_util.c GetExtCtrlCodeLength's `lengths`, which
+# count the code's own byte too (here: that length - 1). A code past 0x18: 0.
+EXT_CTRL_CODE_ARGS = {
+    0x01: 1,   # EXT_CTRL_CODE_COLOR: the text colour
+    0x02: 1,   # EXT_CTRL_CODE_HIGHLIGHT: the background colour
+    0x03: 1,   # EXT_CTRL_CODE_SHADOW: the shadow colour
+    0x04: 3,   # EXT_CTRL_CODE_COLOR_HIGHLIGHT_SHADOW: the three
+    0x05: 1,   # EXT_CTRL_CODE_PALETTE
+    0x06: 1,   # EXT_CTRL_CODE_FONT
+    0x07: 0,   # EXT_CTRL_CODE_RESET_FONT
+    0x08: 1,   # EXT_CTRL_CODE_PAUSE: frames
+    0x09: 0,   # EXT_CTRL_CODE_PAUSE_UNTIL_PRESS
+    0x0A: 0,   # EXT_CTRL_CODE_WAIT_SE
+    0x0B: 2,   # EXT_CTRL_CODE_PLAY_BGM: the song (u16)
+    0x0C: 1,   # EXT_CTRL_CODE_ESCAPE: a character from another table
+    0x0D: 1,   # EXT_CTRL_CODE_SHIFT_RIGHT: pixels (was 0 here before December 2026: its byte read as a letter)
+    0x0E: 1,   # EXT_CTRL_CODE_SHIFT_DOWN: pixels
+    0x0F: 0,   # EXT_CTRL_CODE_FILL_WINDOW
+    0x10: 2,   # EXT_CTRL_CODE_PLAY_SE: the sound (u16)
+    0x11: 1,   # EXT_CTRL_CODE_CLEAR: pixels
+    0x12: 1,   # EXT_CTRL_CODE_SKIP_TO: x
+    0x13: 1,   # EXT_CTRL_CODE_CLEAR_TO: x
+    0x14: 1,   # EXT_CTRL_CODE_MIN_LETTER_SPACING
+    0x15: 0,   # EXT_CTRL_CODE_JPN
+    0x16: 0,   # EXT_CTRL_CODE_ENG
+    0x17: 0,   # EXT_CTRL_CODE_PAUSE_MUSIC
+    0x18: 0,   # EXT_CTRL_CODE_RESUME_MUSIC
+}
+GBA_ROM = 0x08000000        # where the GBA maps the cartridge: a pointer in the ROM minus this = its file offset
+
+
+def encode(text):
+    """`text` in the Gen 3 charset (the bytes `decode` reads back), for finding a word in the ROM; a character the
+    charset does not have raises KeyError."""
+    back = {}
+    for b, ch in charmap().items():
+        back.setdefault(ch, b)
+    return bytes(back[ch] for ch in text)
+
+
 def decode(data):
-    """A Gen 3 string: 0xFF ends it, 0xFE/0xFA/0xFB break lines, 0xFC/0xFD control codes are skipped."""
+    """A Gen 3 string: EOS ends it, LINE_BREAKS become "\\n", control codes and placeholders are skipped."""
     cm, out, i = charmap(), [], 0
-    args = {0x01: 1, 0x02: 1, 0x03: 1, 0x04: 3, 0x05: 1, 0x06: 1, 0x07: 0, 0x08: 1, 0x09: 0, 0x0A: 0, 0x0B: 2,
-            0x0C: 1, 0x0D: 0, 0x0E: 1, 0x0F: 0, 0x10: 2, 0x11: 1, 0x12: 1, 0x13: 1, 0x14: 1, 0x15: 0, 0x16: 0,
-            0x17: 0, 0x18: 0}
     while i < len(data):
         b = data[i]
-        if b == 0xFF:
+        if b == EOS:
             break
-        if b in (0xFE, 0xFA, 0xFB):
+        if b in LINE_BREAKS:
             out.append("\n")
             i += 1
             continue
-        if b == 0xFC and i + 1 < len(data):  # text control code with arguments
-            i += 1 + args.get(data[i + 1], 0)
-        elif b == 0xFD:  # placeholder (player name...), already expanded in RAM buffers
+        if b == EXT_CTRL_CODE_BEGIN and i + 1 < len(data):  # the code, then its arguments
+            i += 1 + EXT_CTRL_CODE_ARGS.get(data[i + 1], 0)
+        elif b == PLACEHOLDER_BEGIN:  # its id byte
             i += 1
         else:
             out.append(cm.get(b, ""))
