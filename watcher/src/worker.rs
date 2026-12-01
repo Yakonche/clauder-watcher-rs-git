@@ -23,6 +23,9 @@ pub const EFFORTS: [&str; 5] = ["low", "medium", "high", "xhigh", "max"];
 /// speeds of Claude's commands (F9 menu); idle, the game always runs at x1
 pub const SPEEDS: [i64; 5] = [1, 2, 3, 4, 5];
 const AUTO_PAUSE: Duration = Duration::from_secs(5);
+/// auto steps in a row in which no `./g` command got through, after which auto mode stops (a broken tool or a
+/// game that refuses every command: 1.2.0's `./g` crashed on every call and auto mode kept starting a step every 20 s)
+const AUTO_FAIL_LIMIT: u64 = 3;
 /// memoire.md's size (characters) past which a step starts by condensing it, and the size it is asked to get under
 const MEMORY_LIMIT: usize = 15_000;
 const MEMORY_TARGET: usize = 10_000;
@@ -87,6 +90,8 @@ pub struct Worker {
     session: Mutex<Option<String>>,
     child: Mutex<Option<Child>>,
     stopped: AtomicBool,
+    /// auto steps in a row that played nothing (AUTO_FAIL_LIMIT)
+    auto_fails: AtomicU64,
     switching: AtomicBool,
     quota_until: Mutex<f64>,
     wake: (Mutex<bool>, Condvar),
@@ -160,6 +165,7 @@ impl Worker {
             session: Mutex::new(None),
             child: Mutex::new(None),
             stopped: AtomicBool::new(false),
+            auto_fails: AtomicU64::new(0),
             switching: AtomicBool::new(false),
             quota_until: Mutex::new(0.0),
             wake: (Mutex::new(false), Condvar::new()),
@@ -1333,6 +1339,7 @@ impl Worker {
                 "user",
             );
         }
+        self.count_auto_failure(auto, run.g_ok > 0, limited || retuned);
         if resume.is_some() && !ok && secs < 15.0 && !self.stopped.load(Ordering::SeqCst) {
             // the interrupted conversation could not be resumed: the order runs in a fresh step instead
             if order.is_empty() {
@@ -1364,6 +1371,55 @@ impl Worker {
             );
         } else if !ok && auto && !self.stopped.load(Ordering::SeqCst) {
             std::thread::sleep(Duration::from_secs(30)); // don't hammer on repeated failures
+        }
+    }
+
+    /// After a step: a step in which a `./g` command got through clears the count; an auto step in which none did
+    /// adds one, and AUTO_FAIL_LIMIT of them in a row stop auto mode (said in the feed). `skip`: a step cut by the
+    /// usage limit or by a change of model or effort, which says nothing about the game (a step the owner stopped
+    /// neither).
+    fn count_auto_failure(&self, auto: bool, played: bool, skip: bool) {
+        if skip || self.stopped.load(Ordering::SeqCst) {
+            return;
+        }
+        let (n, stop) = next_fail_count(self.auto_fails.load(Ordering::SeqCst), auto, played);
+        self.auto_fails.store(if stop { 0 } else { n }, Ordering::SeqCst);
+        if !stop {
+            return;
+        }
+        self.st.lock().unwrap().set("auto", json!(false));
+        self.add(
+            "×",
+            &trf!(
+                "MODE AUTO ARRÊTÉ · {n} étapes de suite sans aucune commande ./g réussie : regarde les dernières erreurs du fil, puis F2 pour relancer",
+                "AUTO MODE STOPPED · {n} steps in a row without a single ./g command getting through: look at the last errors in the feed, then F2 to restart",
+            ),
+            "red",
+        );
+    }
+
+    /// A `./g` command the agent runs: its tool id, to know its result (count_auto_failure).
+    fn note_g_call(&self, item: &Value) {
+        let cmd = item["input"]["command"].as_str().unwrap_or("");
+        if !cmd.contains("./g") {
+            return;
+        }
+        if let Some(r) = self.dash.lock().unwrap().run.as_mut() {
+            r.g_calls.push(item["id"].as_str().unwrap_or("").to_string());
+        }
+    }
+
+    /// The result of a tool call: one of the step's `./g` commands that got through (no error, no ERROR line, no
+    /// Python crash) is counted.
+    fn note_g_result(&self, item: &Value, text: &str) {
+        if g_result_failed(item["is_error"].as_bool().unwrap_or(false), text) {
+            return;
+        }
+        let id = item["tool_use_id"].as_str().unwrap_or("");
+        if let Some(r) = self.dash.lock().unwrap().run.as_mut() {
+            if r.g_calls.iter().any(|c| c == id) {
+                r.g_ok += 1;
+            }
         }
     }
 
@@ -1445,7 +1501,10 @@ impl Worker {
             }
             let inp = &item["input"];
             match item["name"].as_str().unwrap_or("") {
-                "Bash" => self.add("♦", inp["command"].as_str().unwrap_or(""), "cyan"),
+                "Bash" => {
+                    self.note_g_call(item);
+                    self.add("♦", inp["command"].as_str().unwrap_or(""), "cyan")
+                }
                 "Read" => self.on_read(inp, model, effort),
                 "Edit" | "MultiEdit" => self.on_edit(inp),
                 other => self.add("♦", &format!("{other} {}", inp.to_string().chars().take(200).collect::<String>()), "cyan"),
@@ -1484,6 +1543,7 @@ impl Worker {
                 continue;
             }
             let text = self.result_text(&item["content"]);
+            self.note_g_result(item, &text);
             if text.trim().is_empty() {
                 continue;
             }
@@ -1504,6 +1564,57 @@ fn stylus_cmd(at: Option<(i64, i64)>) -> Value {
     match at {
         Some((x, y)) => json!({"op": "stylus", "down": true, "x": x, "y": y}),
         None => json!({"op": "stylus", "down": false}),
+    }
+}
+
+/// A `./g` result that did not get through: the tool's error (non-zero exit), the command's own ERROR line (busy,
+/// usage), a Python crash.
+fn g_result_failed(is_error: bool, text: &str) -> bool {
+    is_error || text.trim_start().starts_with("ERROR") || text.contains("Traceback (most recent call last)")
+}
+
+/// The count of auto steps in a row that played nothing, after a step (`played`: one of its `./g` commands got
+/// through), and whether auto mode stops now. An owner's order that played nothing leaves the count as it is.
+fn next_fail_count(n: u64, auto: bool, played: bool) -> (u64, bool) {
+    if played {
+        return (0, false);
+    }
+    if !auto {
+        return (n, false);
+    }
+    (n + 1, n + 1 >= AUTO_FAIL_LIMIT)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn auto_stops_after_the_limit_of_steps_that_played_nothing() {
+        let mut n = 0;
+        for i in 1..=AUTO_FAIL_LIMIT {
+            let (m, stop) = next_fail_count(n, true, false);
+            assert_eq!((m, stop), (i, i == AUTO_FAIL_LIMIT));
+            n = m;
+        }
+    }
+
+    #[test]
+    fn a_step_that_played_clears_the_count() {
+        assert_eq!(next_fail_count(AUTO_FAIL_LIMIT - 1, true, true), (0, false));
+        assert_eq!(next_fail_count(AUTO_FAIL_LIMIT - 1, false, true), (0, false));
+        // an owner's order that played nothing neither counts nor clears
+        assert_eq!(next_fail_count(AUTO_FAIL_LIMIT - 1, false, false), (AUTO_FAIL_LIMIT - 1, false));
+    }
+
+    #[test]
+    fn g_results() {
+        // what 1.2.0's ./g printed on every call, and the busy answer of 29 November
+        assert!(g_result_failed(true, "Traceback (most recent call last):\n  File \"play.py\", line 264, in main\nNameError: name 'op' is not defined"));
+        assert!(g_result_failed(false, "Traceback (most recent call last):\nNameError"));
+        assert!(g_result_failed(false, "ERROR busy: another command is running"));
+        assert!(!g_result_failed(false, "Pallet Town (0) x=0 y=0 facing down | $0 badges=0"));
+        assert!(!g_result_failed(false, "ok"));
     }
 }
 

@@ -337,6 +337,11 @@ must not read it: the window passes `claudeMdExcludes` for this file (keep it th
 - TRAP: agent Bash allows only `./g *` (dontAsk): shell loops, `$` (any quoting), grep patterns with braces, `<`/`>`,
   escaped quotes are refused.
 - `OBJECTIFS TERMINÉS` in an answer turns auto off. A usage-limit stop pauses until `Usage::full_until`.
+- Auto mode also stops after `AUTO_FAIL_LIMIT` (3) auto steps in a row in which no `./g` command got through
+  (`count_auto_failure`: the step's Bash `./g` tool ids, a result counts unless is_error / `ERROR…` / Traceback). An
+  owner's order that plays clears the count; steps cut by the usage limit, a retune or the owner don't count. Seen:
+  1.2.0's `./g` crashed on every call (`NameError` in `play.main`, never run by the `parse` tests) and auto mode
+  started a step every 20 s for nothing. `tests/test_play.py` `Main` now runs whole `./g` lines.
 - Model/effort change mid-step (`Worker::retune`): step stopped, resumed with `--resume` 2 s after the last change
   (entry `"\u{1}"+order`, never saved); full uncached re-read.
 - Orders go to `agent/<game>/ordres.md`; last 25 in the generated CLAUDE.md (`agent.orders_note`); each new

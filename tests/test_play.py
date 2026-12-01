@@ -68,5 +68,30 @@ class Parse(unittest.TestCase):
         self.assertEqual(play.parse("state", ["x"]), {"op": "state"})
 
 
+class Main(unittest.TestCase):
+    """The whole `./g` run (parse, send, print), the server faked: 1.2.0 shipped a `main` that crashed on every
+    command (a name left over from before argparse) while every `parse` test passed."""
+
+    def run_g(self, *argv):
+        sent = []
+        saved = play.ensure_server, play.send
+        play.ensure_server = lambda: None
+        play.send = lambda cmd, *a, **k: sent.append(cmd) or {"msg": "ok"}
+        out, sys.stdout = sys.stdout, open(os.devnull, "w", encoding="utf-8")
+        try:
+            play.main(list(argv))
+        finally:
+            sys.stdout.close()
+            sys.stdout = out
+            play.ensure_server, play.send = saved
+        return sent
+
+    def test_commands_reach_the_server(self):
+        self.assertEqual(self.run_g("state"), [{"op": "state"}])
+        self.assertEqual(self.run_g("goto", "1", "2"), [{"op": "goto", "dx": 1, "dy": 2}])
+        self.assertEqual(self.run_g("run", "force"), [{"op": "run", "force": True}])
+        self.assertEqual(self.run_g("press", "a", "--json"), [{"op": "press", "seq": "a"}])
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -261,7 +261,7 @@ def main(argv):
         sys.stderr.reconfigure(encoding="utf-8")
         print(">> " + st["msg"], file=sys.stderr)
         st = {**st, "msg": ""}
-    print(json.dumps(st, indent=1) if raw else fmt(st, op))
+    print(json.dumps(st, indent=1) if raw else fmt(st, cmd["op"]))
 
 
 if __name__ == "__main__":

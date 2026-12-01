@@ -339,6 +339,10 @@ pub struct Run {
     pub tools: u64,
     pub ctx: u64,
     pub ctx_max: u64,
+    /// the step's `./g` calls (their tool ids) and how many came back without an error: an auto step where none
+    /// did played nothing (see worker `count_auto_failure`)
+    pub g_calls: Vec<String>,
+    pub g_ok: u64,
 }
 
 #[derive(Clone)]
