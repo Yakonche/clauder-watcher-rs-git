@@ -282,14 +282,17 @@ must not read it: the window passes `claudeMdExcludes` for this file (keep it th
   the new bottom one frame after growth: shift = `left - (end - view.max.y)`. Only at bottom with no drag; a feed
   shorter than its panel never slides. `_OPEN=feed-slide` + `_SLIDE=0.5` (1 start, 0 done).
 - Feed `./g` answers (worker `short_result`) drop an ENEMY line already shown in the same answer (chained `./g a && ./g
-  b`; an HP change is kept); the agent's output is unchanged.
+  b`; an HP change is kept); the agent's output is unchanged. A `map` answer's ">>" line is its column ruler (tens of x):
+  `map_summary` shows ">> carte de la zone : W × H cases" instead.
 - Agent Edit/MultiEdit (`worker::on_edit`): line "» Met à jour <file> +3 −1"; `model::line_diff` = changed lines (LCS,
   given up above 4 M cells). `Entry::Edit(spans, Arc<Diff>)`; click folds (`App.feed_open`), `DIFF_ROWS` (14) rows then
   own scroll, height in `block_h`. `said()` skips the window's blue "»" lines. `_OPEN=edit|edit-open|edit-rec`.
 - Partie tabs (`PartyTab`): Équipe, Sac (`bag_view`, `bag_grid`), Pokédex (`dex.rs`), Réglages (`options.rs`), Boîte
   (`boxes.rs`). Réglages "Envoyer l'ordre" builds an order in the game's words via `order_now`; pending until the game
   value matches; never sent twice; leave with B unless `menu` says "garder :"/"keep:". Pokédex bubble shows only `show`
-  fields. Boîte bubble = full team card (`cards::bubble`). `_OPEN=options*|dex*|boxes*`.
+  fields. Boîte bubble = full team card (`cards::bubble`). Boîte "cases" (default, every gen; `grid` columns from
+  boxes.py: 6, or 5 for 20-place Gen 1/2 boxes; an old file's 1 → 5/6) or "liste" (`BoxState.list`, not saved).
+  `_OPEN=options*|dex*|boxes*` (`boxes-list`: the list).
 - Card hover bubble = `states/<game>/resume.webp` (screen at each autosave). `_FOLD=1` unfolds every card. `item_mark`
   (cards/boxes): gender sign; held item icon on a dark disc at the icon's bottom right.
 - Bag bubble (`item_bubble`, tooltip layer): name, count, description (340 pt lines), TM/HM move. `_OPEN=bag` /

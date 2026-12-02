@@ -1,5 +1,6 @@
 //! The Partie panel's "Boîte" tab: the Pokémon stored in the PC's boxes of the game being played, one box at a
-//! time, laid out as the game's storage screen has it (Gen 3 to 5: a grid of 6 columns; Gen 1 / 2: a list of 20).
+//! time: in places (a grid, as Gen 3 to 5's storage screen has it: 6 columns, 5 for the 20 places of a Gen 1 / 2 box) or
+//! in a list (as Gen 1 / 2's PC shows it: number, icon, name, nickname, item, level); "cases" / "liste" switch them.
 //!
 //! The engine's `boxes` (src/boxes.py) is small and comes with every state: the file holding the boxes
 //! (runtime/boxes-<game>.json), its `stamp` (it changes with the content), the game's current box, the count. The
@@ -42,6 +43,8 @@ pub struct BoxState {
     test_hover: bool,
     /// test (OPEN=boxes-narrow): drawn in the narrowest panel (360 points), whatever the window's size
     test_narrow: bool,
+    /// the list picked instead of the places (OPEN=boxes-list)
+    list: bool,
 }
 
 fn word<'a>(lang: &str, fr: &'a str, en: &'a str) -> &'a str {
@@ -129,6 +132,7 @@ fn tab(ui: &mut egui::Ui, g: &Value, lang: &str, st: &mut BoxState, icon: IconOf
         st.pick = open.strip_prefix("boxes-").and_then(|k| k.parse::<usize>().ok()).filter(|k| (1..=n).contains(k)).map(|k| k - 1);
         st.test_hover = open == "boxes-hover";
         st.test_narrow = open == "boxes-narrow";
+        st.list = open == "boxes-list";
         st.current = Some(current);
     }
 
@@ -139,7 +143,12 @@ fn tab(ui: &mut egui::Ui, g: &Value, lang: &str, st: &mut BoxState, icon: IconOf
     }
     let shown = st.pick.unwrap_or(current).min(n - 1);
     let capacity = data["capacity"].as_u64().unwrap_or(30) as usize;
-    let grid = data["grid"].as_u64().unwrap_or(6) as usize;
+    // (the places' columns: the engine's; a file of an older engine says 1 for Gen 1 / 2's list)
+    let grid = match data["grid"].as_u64().unwrap_or(6) as usize {
+        g if g > 1 => g,
+        _ if capacity % 6 == 0 => 6,
+        _ => 5,
+    };
     let mons = boxes[shown]["mons"].as_array().map(Vec::as_slice).unwrap_or(&[]);
     let count = |k: usize| boxes[k]["mons"].as_array().map_or(0, |a| a.iter().filter(|m| !m.is_null()).count());
 
@@ -177,17 +186,23 @@ fn tab(ui: &mut egui::Ui, g: &Value, lang: &str, st: &mut BoxState, icon: IconOf
         "en" => format!("{total} Pokémon in {n} boxes{here}"),
         _ => format!("{total} Pokémon en {n} boîtes{here}"),
     };
-    ui.label(RichText::new(line).font(small.clone()).color(col::DIM));
+    ui.horizontal(|ui| {
+        ui.label(RichText::new(line).font(small.clone()).color(col::DIM));
+        ui.with_layout(egui::Layout::right_to_left(Align::Center), |ui| {
+            ui.add_space(10.0);
+            view_pick(ui, &mut st.list, lang);
+        });
+    });
     ui.add_space(4.0);
 
     let width = ui.available_width() - 12.0;
     let ppp = ui.ctx().pixels_per_point();
     let mut hover: Option<(&Value, egui::Pos2)> = None;
     let places = Places { mons, capacity, lang, width, ppp, test_hover: st.test_hover };
-    if grid > 1 {
-        places.grid_view(ui, grid, &mut hover, icon);
-    } else {
+    if st.list {
         places.list_view(ui, &mut hover, icon);
+    } else {
+        places.grid_view(ui, grid, &mut hover, icon);
     }
     if let Some((m, at)) = hover {
         // a Pokémon: its whole team card, unfolded (what the engine read of it: stats, moves, ability...); an egg,
@@ -215,6 +230,21 @@ fn box_pick(ui: &mut egui::Ui, label: String, boxes: &[Value], (shown, current):
         }
     });
     go
+}
+
+/// "cases" | "liste": the box in places or in a list (`list`: the list picked). (Right to left: the list's word first.)
+fn view_pick(ui: &mut egui::Ui, list: &mut bool, lang: &str) {
+    let small = mono(SIDE - 2.0);
+    ui.spacing_mut().item_spacing.x = 2.0;
+    let tips = (word(lang, "la boîte en liste : noms, surnoms, objets", "the box as a list: names, nicknames, items"),
+                word(lang, "la boîte en cases, comme l'écran de stockage", "the box in places, as the storage screen shows it"));
+    for (is_list, text, tip) in [(true, word(lang, "liste", "list"), tips.0), (false, word(lang, "cases", "places"), tips.1)] {
+        let on = *list == is_list;
+        let c = if on { col::GOLD } else { col::GREY };
+        if ui.selectable_label(on, RichText::new(text).font(small.clone()).color(c)).on_hover_text(tip).clicked() {
+            *list = is_list;
+        }
+    }
 }
 
 /// The way back to the game's box (shown while another box is); true when clicked.
@@ -245,7 +275,7 @@ struct Tiles {
 }
 
 impl<'a> Places<'a> {
-    /// The game's grid: 6 columns, tiles as wide as the panel lets them; `hover`: the Pokémon under the mouse and
+    /// The places: `grid` columns (6; 5 for a Gen 1 / 2 box), tiles as wide as the panel lets them; `hover`: the Pokémon under the mouse and
     /// where its bubble goes.
     fn grid_view(&self, ui: &mut egui::Ui, grid: usize, hover: &mut Option<(&'a Value, egui::Pos2)>, icon: IconOf) {
         let gap = 4.0;
@@ -300,7 +330,7 @@ impl<'a> Places<'a> {
         }
     }
 
-    /// Gen 1 / 2: a list, its Pokémon at the first places (as the PC's list shows them); `hover` as `grid_view`'s.
+    /// The list (as Gen 1 / 2's PC shows a box; any game's box on "liste"); `hover` as `grid_view`'s.
     fn list_view(&self, ui: &mut egui::Ui, hover: &mut Option<(&'a Value, egui::Pos2)>, icon: IconOf) {
         let row_h = (fonts::px(SIDE) + 12.0).max(28.0);
         let num_w = ui.fonts(|f| f.layout_no_wrap("00".into(), mono(SIDE - 2.0), Color32::WHITE).size().x);

@@ -4,7 +4,8 @@ Each reader has `boxes()` (None when not readable), the same schema in every gen
     {"current": index of the game's current box, "capacity": places per box,
      "boxes": [{"name": the box's name as the game has it, "mons": [None | {"slot", "species", "dex", "level", "nick",
                "uid", "gender": 0 / 1 / None, "shiny", "item", "egg"}, ...]}, ...]}
-(Gen 1 / 2: a box is a list, its Pokémon always at the first places; Gen 3 to 5: a grid of 6 columns.)
+(Gen 1 / 2: a box is a list, its Pokémon always at the first places; Gen 3 to 5: a grid of 6 columns. The file's
+"grid": the columns the window's places take, 6, or 5 for a box of 20 places; the window also has the list.)
 
 Per peek (small: it runs several times a second): {"file", "stamp", "current", "count", "boxes", "capacity"};
 the whole content is written to runtime/boxes-<game>.json only when it changes (`stamp`: its checksum), the window
@@ -87,7 +88,7 @@ def _content(game, b):
             mons.append(_mon_row(game, m, jp))
         boxes.append({"name": box["name"], "mons": mons})
     return {"v": VERSION, "game": game.name, "gen": game.gen, "current": b["current"], "capacity": b["capacity"],
-            "grid": 6 if game.gen >= 3 else 1, "boxes": boxes}
+            "grid": 6 if b["capacity"] % 6 == 0 else 5, "boxes": boxes}
 
 
 def _mon_row(game, m, jp):

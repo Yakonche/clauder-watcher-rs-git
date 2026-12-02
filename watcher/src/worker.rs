@@ -1551,7 +1551,8 @@ impl Worker {
                 self.add("←", &text.chars().take(1200).collect::<String>(), "red");
                 continue;
             }
-            let spans = short_result(&text);
+            let lang = self.st.lock().unwrap().str("lang");
+            let spans = short_result(&text, &lang);
             if !spans.is_empty() {
                 self.dash.lock().unwrap().add_spans("←", "result", spans);
             }
@@ -1616,6 +1617,17 @@ mod tests {
         assert!(!g_result_failed(false, "Pallet Town (0) x=0 y=0 facing down | $0 badges=0"));
         assert!(!g_result_failed(false, "ok"));
     }
+
+    #[test]
+    fn a_map_answer_shows_its_size_not_its_column_numbers() {
+        let state = "Route 1 (12) x=5 y=7 facing down | $300 badges=0 dex=2 battle=0";
+        let map = ">>     0         1\n    0123456789012\n  0 ....#########\n  1 ..@..........\n  2 .............\n\" = hautes herbes";
+        let got: String = short_result(&format!("{state}\n{map}"), "fr").iter().map(|s| s.text.as_str()).collect();
+        assert_eq!(got, format!("{state}\n>> carte de la zone : 13 × 3 cases"));
+        assert_eq!(map_summary(&[">>     0         1", "    0123456789012"], 0, "en").as_deref(), Some(">> area map: 13 × 0 tiles"));
+        // (a message of numbers that is not a map stays as it is)
+        assert_eq!(map_summary(&[">> 12 34", "fin"], 0, "fr"), None);
+    }
 }
 
 /// Adds a step's cost, its seconds and one step to a running total of the settings ("total", "totals").
@@ -1674,15 +1686,16 @@ fn reset_text(until: f64, en: bool) -> String {
 }
 
 /// Useful lines of a ./g answer (status line, >> message, enemy; no team, screen or grid), coloured.
-fn short_result(text: &str) -> Vec<Span> {
+fn short_result(text: &str, lang: &str) -> Vec<Span> {
     let grid = Regex::new(r"^[.#@N]{10}$").unwrap();
     let mut out: Vec<Span> = Vec::new();
     let mut n = 0;
     // (the ENEMY lines already shown in this answer: chained `./g a && ./g b` each print theirs; the same line
     // again says nothing, a change of HP is kept)
     let mut enemies: Vec<&str> = Vec::new();
-    for line in text.lines() {
-        let s = line.trim();
+    let raw: Vec<&str> = text.lines().collect();
+    let lines: Vec<String> = (0..raw.len()).map(|i| map_summary(&raw, i, lang).unwrap_or_else(|| raw[i].trim().to_string())).collect();
+    for s in lines.iter().map(String::as_str) {
         if s.is_empty() || s.starts_with("screen:") || s.starts_with("grid") || s.starts_with('|') || grid.is_match(s) {
             continue;
         }
@@ -1712,6 +1725,27 @@ fn short_result(text: &str) -> Vec<Span> {
         n += 1;
     }
     out
+}
+
+/// A map answer (`./g map`): its message starts with the column numbers, the tens' line (">>     0         1  ...")
+/// then the units' ("    0123456789..."), over the numbered rows. Alone in the feed the tens' line says nothing: at
+/// line `i`, such a tens' line gives instead ">> carte de la zone : W × H cases" (the rows counted after it).
+fn map_summary(lines: &[&str], i: usize, lang: &str) -> Option<String> {
+    let tens = lines[i].trim().strip_prefix(">>")?;
+    if tens.trim().is_empty() || !tens.chars().all(|c| c.is_ascii_digit() || c == ' ') {
+        return None;
+    }
+    let units = lines.get(i + 1)?.trim();
+    if units.len() < 2 || !units.chars().all(|c| c.is_ascii_digit()) {
+        return None;
+    }
+    let row = Regex::new(r"^\s*\d{1,3} \S").unwrap();
+    let h = lines[i + 2..].iter().take_while(|l| row.is_match(l)).count();
+    let w = units.len();
+    Some(match lang {
+        "en" => format!(">> area map: {w} × {h} tiles"),
+        _ => format!(">> carte de la zone : {w} × {h} cases"),
+    })
 }
 
 /// Usage-limit reset time from Claude Code's message, as an epoch.
