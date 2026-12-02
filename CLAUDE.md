@@ -283,7 +283,9 @@ must not read it: the window passes `claudeMdExcludes` for this file (keep it th
   shorter than its panel never slides. `_OPEN=feed-slide` + `_SLIDE=0.5` (1 start, 0 done).
 - Feed `./g` answers (worker `short_result`) drop an ENEMY line already shown in the same answer (chained `./g a && ./g
   b`; an HP change is kept); the agent's output is unchanged. A `map` answer's ">>" line is its column ruler (tens of x):
-  `map_summary` shows ">> carte de la zone : W × H cases" instead.
+  `map_summary` shows ">> carte de la zone : W × H cases" instead. Milestone lines (★, `feed.rs milestone`): laid out
+  with a hanging indent (`hanging_job`: text rows after hour + mark), gold band from the hour's end. `_OPEN=milestone`.
+  Feed hours white (`col::HOUR`; `with_hour` redraws old recordings' grey `col::TIME` hours white too).
 - Agent Edit/MultiEdit (`worker::on_edit`): line "» Met à jour <file> +3 −1"; `model::line_diff` = changed lines (LCS,
   given up above 4 M cells). `Entry::Edit(spans, Arc<Diff>)`; click folds (`App.feed_open`), `DIFF_ROWS` (14) rows then
   own scroll, height in `block_h`. `said()` skips the window's blue "»" lines. `_OPEN=edit|edit-open|edit-rec`.
@@ -311,6 +313,13 @@ must not read it: the window passes `claudeMdExcludes` for this file (keep it th
   type and PP, ability, nature (personality % 25), item (Gen 1 battle_struct stats +0x11, PP +0x19; Gen 2 item +1, PP
   +8, stats +20). Card key "enemy:" + uid (personality / DVs + species): a new Pokémon = a new card. `Fold::auto` diffs
   the on-field set each frame (left → folded, came in → unfolded), so clicks still work between.
+- League beaten (Gen 1/2, `game_peek.credits_note`, appended to every answer's msg): count +1 between two answers both
+  read on map "Hall Of Fame" (title → CONTINUE reads 0 then the save, possibly in that room: never counted). Crystal /
+  Gold / Silver save right after the count rises (HallOfFame: inc, SaveGameData, AnimateHallOfFame, Credits): note says
+  `./g press "wait300 reset"` then CONTINUE (checked: league kept, New Bark Town). Red / Blue / Yellow save only AFTER
+  the credits (HallOfFameResetEventsAndSaveScript: predef HallOfFamePC, then farcall SaveSAVtoSRAM 1c:7848, delay,
+  button, jp Init): note says no reset, `wait3600` until THE END, then A. Crystal credits switch SVBK: read bank 1.
+  Gen 3+ not handled (Gen 3 league is a flag; soft reset during credits not checked).
 - Battle start: the game still holds the last opponent a moment (K.O. card, empty bar): `Fold.last_foes` / `stale` hide
   the last battle's keys up to 10 s or until another opponent is read. Not enough alone (window restarted, or the
   10 s passed: Will's Xatu K.O. at Koga's start): Gen 1/2 trainer battles also drop `enemy` in the engine

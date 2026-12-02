@@ -11,7 +11,46 @@ import lang
 import pokedex
 
 
+# The League beaten while the agent plays (Gen 1 / 2: the Hall of Fame count goes up): the Hall of Fame then the
+# credits roll for minutes and want nothing. What the answers say then, by when the game saves (read in the ROMs):
+# Crystal / Gold / Silver save right after the count goes up (HallOfFame: inc wHallOfFameCount, SaveGameData, then
+# AnimateHallOfFame and Credits): the console can be switched off and on once the save is written. Red / Blue /
+# Yellow save only after the credits (HallOfFameResetEventsAndSaveScript: predef HallOfFamePC, the Hall of Fame and
+# the credits, then SaveSAVtoSRAM): switched off before, the League is lost.
+HALL_OF_FAME = "Hall Of Fame"   # (the room's name in every Gen 1 / 2 game's map list)
+CREDITS_NOTE = {
+    2: "LIGUE BATTUE : le jeu a déjà sauvegardé (en entrant au Panthéon). Le Panthéon puis le générique de fin durent "
+       "plusieurs minutes et ne demandent rien : ne les regarde pas et n'appuie pas sur A. Fais tout de suite "
+       "`./g press \"wait300 reset\"` (5 s pour que la sauvegarde finisse, puis la console éteinte et rallumée), puis "
+       "à l'écran titre CONTINUER : tu reprends la partie sauvegardée, Ligue battue.",
+    1: "LIGUE BATTUE : le Panthéon puis le générique de fin défilent (plusieurs minutes). Ce jeu ne sauvegarde "
+       "qu'APRÈS le générique : surtout pas de reset (la victoire serait perdue). N'appuie sur rien pendant le "
+       "générique : `./g press wait3600` (une minute) autant de fois qu'il faut, jusqu'à THE END à l'image ; alors A : "
+       "le jeu sauvegarde et revient seul à l'écran titre.",
+}
+
+
 class PeekMixin:
+    def credits_note(self, st):
+        """Gen 1 / 2: what the agent is told while the Hall of Fame and the credits roll (CREDITS_NOTE): the League
+        count went up by one between two answers both read in the Hall of Fame room (the game adds one there, after
+        the champion's words in that room), and the game is still there (the reset, a state loaded or the game going on
+        elsewhere end it). Not from the title screen: the count reads 0 there, then the saved one once CONTINUE loads
+        the game, maybe in that same room (Crystal saves there); the answer before was not read in it. None
+        otherwise."""
+        now, where = st.get("league"), st.get("map")
+        if self.gen not in CREDITS_NOTE or now is None:
+            return None
+        seen, seen_at = getattr(self, "_league", (None, None))
+        rise = getattr(self, "_league_rise", False)
+        hall = where == HALL_OF_FAME
+        if hall and seen_at == HALL_OF_FAME and seen is not None and now == seen + 1:
+            rise = True
+        elif not hall or now != seen:
+            rise = False
+        self._league, self._league_rise = (now, where), rise
+        return CREDITS_NOTE[self.gen] if rise else None
+
     def mark_owned(self, st):
         """A wild battle: whether the Pokédex already has the species ("owned" on the opponent), for the agents'
         rule "catch what you do not have". Only where the reader knows the Pokédex (`owned`)."""

@@ -155,6 +155,9 @@ pub mod col {
     pub const DIM: Color32 = hex(0x5c6370);
     pub const GREY: Color32 = hex(0x7f8ea3);
     pub const TIME: Color32 = hex(0x595959);
+    /// the feed's hours (white: the grey `TIME` was too dim to read; lines of older recordings carry `TIME`, the
+    /// feed draws them in this colour too)
+    pub const HOUR: Color32 = hex(0xffffff);
     pub const TEXT: Color32 = hex(0xf0f0f0);
     pub const LIGHT: Color32 = hex(0xd7dae0);
     pub const CYAN: Color32 = hex(0x56b6c2);
@@ -389,7 +392,7 @@ fn now_hms() -> String {
 }
 
 fn prefix(mark: &str, c: &str) -> Vec<Span> {
-    vec![span(now_hms(), col::TIME), span(format!("{mark} "), colour(c))]
+    vec![span(now_hms(), col::HOUR), span(format!("{mark} "), colour(c))]
 }
 
 impl Dash {
@@ -436,7 +439,7 @@ impl Dash {
         let hour = chrono::DateTime::from_timestamp_millis(epoch_ms)
             .map(|d| d.with_timezone(&chrono::Local).format("%H:%M:%S ").to_string())
             .unwrap_or_else(now_hms);
-        let mut v = vec![span(hour, col::TIME)];
+        let mut v = vec![span(hour, col::HOUR)];
         v.extend(spans);
         self.push(match diff {
             Some(d) => Entry::Edit(v, Arc::new(d)),

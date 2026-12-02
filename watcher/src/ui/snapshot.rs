@@ -39,6 +39,12 @@ impl App {
             d.stream("Je vais chercher un Tarsal dans les hautes herbes de la Route 102, au carré 36-39.", "text");
             d.close_partial();
             d.stream("Le chemin le plus court passe au nord des arbres", "think");
+            if std::env::var("CLAUDE_POKEMON_SNAPSHOT_OPEN").as_deref() == Ok("milestone") {
+                // test: the League's lines, the long one wrapped (the gold band from the hour on, rows under the text)
+                d.add("★", "LIGUE POKÉMON BATTUE · Pokémon Cristal : Claude entre au Panthéon pour la 2e fois, avec une ligne assez longue pour passer à la ligne au moins une fois dans le flux", "user");
+                d.add("★", "fin de la relecture", "user");
+                d.stream("The credits are rolling on the Hall of Fame, and my team", "think");
+            }
             drop(d);
             if let Ok(order) = std::env::var("CLAUDE_POKEMON_SNAPSHOT_SEND") {
                 self.worker.command(&order); // test: an order typed in the box (its step really runs)

@@ -541,7 +541,8 @@ class Game(PeekMixin, StatesMixin, TextMixin, BattleMixin, MapMixin, FlyMixin):
         self.mark_owned(out)
         self.mark_balls(out)
         games.hide_foes(out)  # the agent: only what the battle screen shows
-        out["msg"] = msg
+        note = self.credits_note(out)   # (the League just beaten: the credits are not to be watched)
+        out["msg"] = "\n".join(filter(None, (msg, note)))
         out["screenshot"] = self.shot()
         self.autosave_now()
         with open(LOG, "a", encoding="utf-8") as f:

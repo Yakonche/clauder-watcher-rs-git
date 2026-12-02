@@ -5,6 +5,50 @@ use super::*;
 /// An edit's unfolded block in the feed: at most that many rows shown, the rest scrolls inside it.
 const DIFF_ROWS: f32 = 14.0;
 
+/// A feed line's spans as drawn: its hour in white (`col::HOUR`), also on the lines of older recordings, which
+/// carry the grey hour they were written with.
+fn with_hour(spans: &[Span]) -> Vec<Span> {
+    let mut v = spans.to_vec();
+    if let Some(hour) = v.first_mut().filter(|s| s.color == col::TIME) {
+        hour.color = col::HOUR;
+    }
+    v
+}
+
+/// A milestone line (League beaten, goals done, replay over): its mark is a star; drawn on a gold band.
+fn milestone(spans: &[Span]) -> bool {
+    spans.get(1).is_some_and(|s| s.text.starts_with('★'))
+}
+
+/// A milestone line laid out with a hanging indent: its text's rows all start after the hour and the mark (the gold
+/// band behind the text leaves the hour alone, and a long line does not run back under it). The text is laid out
+/// alone in the room left, then each of its rows is put again, the ones after the first pushed by the indent.
+fn hanging_job(f: &egui::epaint::Fonts, spans: &[Span], width: f32) -> LayoutJob {
+    let head = &spans[..spans.len().min(2)];
+    let indent = f.layout_job(job(head, FEED_SIZE, f32::INFINITY, FontFamily::Monospace)).size().x;
+    let laid = f.layout_job(job(&spans[head.len()..], FEED_SIZE, (width - indent).max(80.0), FontFamily::Monospace));
+    let mut j = job(head, FEED_SIZE, f32::INFINITY, FontFamily::Monospace);
+    for (k, row) in laid.rows.iter().enumerate() {
+        if k > 0 {
+            let format = j.sections.last().map(|s| s.format.clone()).unwrap_or_default();
+            j.append("\n", 0.0, format);
+        }
+        // the row's glyphs, by the span they come from (its colour)
+        let mut lead = if k > 0 { indent } else { 0.0 };
+        let mut at = 0;
+        while at < row.glyphs.len() {
+            let sec = row.glyphs[at].section_index;
+            let end = row.glyphs[at..].iter().position(|g| g.section_index != sec).map_or(row.glyphs.len(), |n| at + n);
+            let text: String = row.glyphs[at..end].iter().map(|g| g.chr).collect();
+            let format = laid.job.sections[sec as usize].format.clone();
+            j.append(&text, lead, format);
+            lead = 0.0;
+            at = end;
+        }
+    }
+    j
+}
+
 /// An edit's lines as one text: removed ones in red after "−", added ones in green after "+", each on a dark tint
 /// of its colour; "⋯" for unchanged lines left out.
 fn diff_job(d: &Diff, size: f32, width: f32) -> LayoutJob {
@@ -138,7 +182,12 @@ impl App {
         for item in self.feed.iter_mut() {
             let gen = self.font_gen;
             if item.image.is_none() && item.galley.as_ref().is_none_or(|(w, g, _)| (*w - width).abs() > 0.5 || *g != gen) {
-                let j = job(&item.spans, FEED_SIZE, width, FontFamily::Monospace);
+                let spans = with_hour(&item.spans);
+                let j = if milestone(&spans) {
+                    ui.fonts(|f| hanging_job(f, &spans, width))
+                } else {
+                    job(&spans, FEED_SIZE, width, FontFamily::Monospace)
+                };
                 let g = pad_rows(ui.fonts(|f| f.layout_job(j)), pad);
                 item.galley = Some((width, gen, g));
             }
@@ -152,7 +201,7 @@ impl App {
             (Some((_, _, dg)), true) => dg.size().y.min(DIFF_ROWS * diff_row) + 12.0,
             _ => 0.0,
         };
-        let partial_galley = partial.map(|p| pad_rows(ui.fonts(|f| f.layout_job(job(&p, FEED_SIZE, width, FontFamily::Monospace))), pad));
+        let partial_galley = partial.map(|p| pad_rows(ui.fonts(|f| f.layout_job(job(&with_hour(&p), FEED_SIZE, width, FontFamily::Monospace))), pad));
         let height = |item: &FeedItem| match (&item.image, &item.galley) {
             (Some((_, [w, h], _)), _) => {
                 let k = ((width * 0.5 * ppp) / *w as f32).floor().clamp(1.0, 2.0);
@@ -362,10 +411,13 @@ impl FeedDraw<'_> {
     /// dragged over it, and its bubble under the mouse.
     fn line(&mut self, ui: &mut egui::Ui, item: &mut FeedItem, rect: Rect) {
         let Some((_, _, g)) = &item.galley else { return };
-        if item.spans.get(1).is_some_and(|s| s.text.starts_with('★')) {
-            // a milestone (League beaten, goals done, replay): a gold band behind the line
-            ui.painter().rect_filled(rect, 3.0, Color32::from_rgba_unmultiplied(255, 203, 5, 34));
-            ui.painter().rect_filled(Rect::from_min_size(rect.min, vec2(3.0, rect.height())), 0.0, col::GOLD);
+        if milestone(&item.spans) {
+            // a milestone (League beaten, goals done, replay): a gold band behind the mark and the text, from the
+            // end of the hour (laid out with a hanging indent: its rows all start there)
+            let hour = g.rows.first().and_then(|r| r.glyphs.iter().find(|x| x.section_index > 0)).map_or(0.0, |x| x.pos.x);
+            let band = Rect::from_min_max(pos2(rect.left() + hour - 5.0, rect.top()), rect.max);
+            ui.painter().rect_filled(band, 3.0, Color32::from_rgba_unmultiplied(255, 203, 5, 34));
+            ui.painter().rect_filled(Rect::from_min_size(band.min, vec2(3.0, band.height())), 0.0, col::GOLD);
         }
         if self.feed_all {
             // (Ctrl+A: every line highlighted as a selection)
