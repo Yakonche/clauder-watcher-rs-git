@@ -10,7 +10,8 @@ import mapart
 from layout import Layout
 from ram_base import (NAME_NOT_SET,
                       FACING_NAMES, HEAD_ROWS, KANTO_BADGES, TYPES, Reader, ball_state, cgb_rgb, exp_for, has_text,
-                      head_png, rom_field, species_name, status_text, text_of, window_palette)
+                      TRANSFORMED, head_png, rom_field, species_name, stale_foe, status_text, text_of,
+                      window_palette)
 
 # --- layouts: Gen 1's memory structures, named as pokered names them (macros/ram.asm, constants/) --------------------
 # (words are big-endian in the Pokémon structs, little-endian in pointers)
@@ -778,6 +779,8 @@ class Gen1Reader(Reader):
                 foes = [self.read_struct(PARTY_MON, s("wEnemyMons") + PARTY_MON.size * k)
                         for k in range(min(mem[s("wEnemyPartyCount")], 6))]
                 st["foe_party"] = [ball_state(f["hp"], f["status"]) for f in foes]
+                if stale_foe(e, foes, mem[s("wEnemyBattleStatus3")] & TRANSFORMED):
+                    del st["enemy"], st["enemies"]   # (his first Pokémon not sent out yet)
         rows = self.screen_text()
         st["screen"] = rows if has_text(rows) else None
         st["grid"] = None if mem[self.battle] else self.walk_grid()

@@ -312,7 +312,10 @@ must not read it: the window passes `claudeMdExcludes` for this file (keep it th
   +8, stats +20). Card key "enemy:" + uid (personality / DVs + species): a new Pokémon = a new card. `Fold::auto` diffs
   the on-field set each frame (left → folded, came in → unfolded), so clicks still work between.
 - Battle start: the game still holds the last opponent a moment (K.O. card, empty bar): `Fold.last_foes` / `stale` hide
-  the last battle's keys up to 10 s or until another opponent is read.
+  the last battle's keys up to 10 s or until another opponent is read. Not enough alone (window restarted, or the
+  10 s passed: Will's Xatu K.O. at Koga's start): Gen 1/2 trainer battles also drop `enemy` in the engine
+  (`ram_base.stale_foe`) while wEnemyMon is none of wOTPartyMons / wEnemyMons (species + DVs; not when transformed,
+  bit 3 of wEnemySubStatus5 / wEnemyBattleStatus3). Seen: ~200 frames of the last wild Caterpie at the rival's start.
 - Opponent card: HP bar and number slide to a new HP over 0.7 s (`HP_SLIDE_SECS`, `animate_value_with_time`, id = side +
   species + name + level + max HP, so a new opponent starts at its own HP; number room = full "max/max"). Gen 1/2
   battles with the HP bars on screen: both sides' cards follow `hp_shown` instead (`HP_FOLLOW_SECS` 0.25 s = one poll),

@@ -5,7 +5,7 @@ python -m unittest test_battle_hp   (from src\\)"""
 import unittest
 
 import ram_base
-from ram_base import HP_BAR_AT, HP_BAR_GLYPHS, bar_pixels, has_text, shown_hp
+from ram_base import HP_BAR_AT, HP_BAR_GLYPHS, TRANSFORMED, bar_pixels, has_text, shown_hp, stale_foe
 
 
 def screen(gen, enemy_px=None, player_px=None, number=""):
@@ -113,6 +113,24 @@ class HasTextTest(unittest.TestCase):
         self.assertTrue(has_text(["│Alors...          │", "│Courage camarade! │"]))
         self.assertTrue(has_text([" RATTATA  ′6 ♂", "   8/ 21"]))
         self.assertFalse(has_text(["│OK                │"]))   # (short: the box rule of game_text.has_text)
+
+
+class StaleFoeTest(unittest.TestCase):
+    """A trainer's battle that starts: wEnemyMon still holds the last battle's Pokémon (seen: a Caterpie L10 at the
+    start of the rival's battle at Indigo Plateau, ~200 frames until his Sneasel came out)."""
+    party = [{"species": 215, "dvs": 0x9888, "level": 45}, {"species": 169, "dvs": 0x9888, "level": 48}]
+
+    def test_the_last_battles_foe_is_stale(self):
+        self.assertTrue(stale_foe({"species": 10, "dvs": 0x1234}, self.party, 0))
+
+    def test_this_trainers_foe_is_not(self):
+        self.assertFalse(stale_foe({"species": 215, "dvs": 0x9888}, self.party, 0))
+        # (fainted, until the next one comes out: still his)
+        self.assertFalse(stale_foe({"species": 169, "dvs": 0x9888, "hp": 0}, self.party, 0))
+
+    def test_transformed_or_no_party(self):
+        self.assertFalse(stale_foe({"species": 132, "dvs": 0x1234}, self.party, TRANSFORMED))
+        self.assertFalse(stale_foe({"species": 10, "dvs": 0x1234}, [], 0))
 
 
 if __name__ == "__main__":

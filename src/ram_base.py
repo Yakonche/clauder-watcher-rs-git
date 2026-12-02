@@ -192,6 +192,20 @@ def bar_pixels(hp, max_hp):
     return 1 if hp > 0 and px == 0 else min(px, HP_BAR_PIXELS)
 
 
+# the opponent's battle status byte that marks Transform (Gen 1 wEnemyBattleStatus3, Gen 2 wEnemySubStatus5: bit 3)
+TRANSFORMED = 1 << 3
+
+
+def stale_foe(enemy, foes, transformed):
+    """Gen 1 / 2, a trainer's battle: True when the opponent read (wEnemyMon) is none of this trainer's Pokémon
+    (`foes`: the party's structs; same species and DVs). The game loads the trainer's party as the battle starts but
+    fills wEnemyMon only when his first Pokémon is sent out: until then it still holds the last battle's (the previous
+    trainer's last Pokémon, K.O.), which the window showed as this battle's opponent. A transformed Pokémon took its
+    target's species and DVs: never stale."""
+    return bool(foes) and not transformed and not any(
+        f["species"] == enemy["species"] and f["dvs"] == enemy["dvs"] for f in foes)
+
+
 def shown_hp(hp, max_hp, pixels, number=None):
     """The HP a battle's box shows while the bar drains: the player's box prints it (`number`, as read on screen; it
     counts down 1 HP at a time, the bar's pixels lag behind it); the opponent's only has the bar: the HP of its pixels,

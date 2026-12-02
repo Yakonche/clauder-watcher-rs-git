@@ -10,7 +10,7 @@ import shiny
 from layout import Layout
 from ram_base import (NAME_NOT_SET,
                       FACING_NAMES, JOHTO_BADGES, KANTO_BADGES, TYPES, Reader, ball_state, cgb_rgb, exp_for, has_text,
-                      head_png, species_name, status_text, text_of)
+                      TRANSFORMED, head_png, species_name, stale_foe, status_text, text_of)
 
 # --- layouts: Gen 2's memory structures, named as pokecrystal names them (macros/ram.asm, constants/) ----------------
 # (words are big-endian in the Pokémon structs, little-endian in pointers)
@@ -893,6 +893,8 @@ class Gen2Reader(Reader):
                 foes = [self.read_struct(PARTY_MON, s("wOTPartyMons") + PARTY_MON.size * k)
                         for k in range(min(rd(s("wOTPartyCount")), 6))]
                 st["foe_party"] = [ball_state(f["hp"], f["status"]) for f in foes]
+                if stale_foe(e, foes, rd(s("wEnemySubStatus5")) & TRANSFORMED):
+                    del st["enemy"], st["enemies"]   # (his first Pokémon not sent out yet)
         rows = self.screen_text()
         st["screen"] = rows if has_text(rows) else None
         try:   # (the 9x10 cells around the player, from full_map; none in a battle)
