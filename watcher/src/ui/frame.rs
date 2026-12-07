@@ -731,8 +731,19 @@ impl App {
         if tab == PartyTab::Boxes {
             let mut boxes = std::mem::take(&mut self.boxes);
             let mut icon = |path: &str| self.icon(&ctx2, path);
-            crate::boxes::view(ui, &game, &lang, &mut boxes, &mut icon);
+            // an order about the Pokémon picked (right click): one-off, now or after the step
+            let order = crate::boxes::view(ui, &game, &lang, &mut boxes, &mut icon);
             self.boxes = boxes;
+            let Some((order, when)) = order else { return };
+            if self.snapshot.is_some() {
+                // test: never a real step (it costs); the order is left for the test to read
+                let _ = std::fs::write("runtime/snapshot-order.txt", format!("{when:?}: {order}"));
+                return;
+            }
+            match when {
+                crate::box_orders::When::Now => self.worker.order_once(&order),
+                crate::box_orders::When::After => self.worker.order_once_later(&order),
+            }
             return;
         }
         if tab == PartyTab::Options {

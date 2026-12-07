@@ -60,8 +60,9 @@ def _species_names():
     return out
 
 
-def mon_text(m):
-    """A Pokémon in a few words, for the agent: species, level, gender, nickname, item, shiny; an egg is an egg."""
+def mon_text(m, item=True):
+    """A Pokémon in a few words, for the agent: species, level, gender, nickname, item (unless `item` is false: the
+    list of all the boxes), shiny; an egg is an egg."""
     if not m:
         return "vide"
     if m.get("egg"):
@@ -70,7 +71,7 @@ def mon_text(m):
     nick = m.get("nick") or ""
     if nick and nick.upper() != str(m.get("species", "")).upper():
         s += f" « {nick} »"
-    if m.get("item"):
+    if item and m.get("item"):
         s += f" objet {m['item']}"
     if m.get("shiny"):
         s += " chromatique"
@@ -198,6 +199,14 @@ def box_text(game, b, k):
     return "\n".join(lines)
 
 
+def held_line(b):
+    """`./g box all`'s last line: the stored Pokémon holding an item, and where (its list leaves the items out, so
+    an Amulet Coin forgotten in a box shows here)."""
+    held = [f"boîte {k + 1} place {i + 1} {mon_text(m)}" for k, box in enumerate(b["boxes"])
+            for i, m in enumerate(box["mons"]) if m and m.get("item")]
+    return "objets tenus dans les boîtes : " + (" ; ".join(held) if held else "aucun")
+
+
 def text(game, arg=""):
     """`./g box [n|all]` as text (French, for the agent)."""
     if _none(game):
@@ -227,9 +236,11 @@ def text(game, arg=""):
                 empty.append(k)
                 continue
             flush()
-            body = ", ".join(mon_text(m).split(" objet ")[0] for m in mons) if mons else "vide"
+            body = ", ".join(mon_text(m, item=False) for m in mons) if mons else "vide"
             lines.append(f"  boîte {k + 1} « {box['name']} »{cur} : {len(mons)}/{b['capacity']} : {body}")
         flush()
+        if game.gen > 1:   # (Gen 1: no held items)
+            lines.append(held_line(b))
         return "\n".join(lines)
     if not arg:   # (the box the storage screen shows, when it is open: a DS game writes its current box on closing)
         k = b["current"]

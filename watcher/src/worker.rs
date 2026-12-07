@@ -933,6 +933,26 @@ impl Worker {
         self.order_now_with(text, false);
     }
 
+    /// A one-off order for after the running step (the Boîte tab's orders about Pokémon picked): not kept in
+    /// ordres.md either.
+    pub fn order_once_later(self: &Arc<Self>, text: &str) {
+        let text = text.trim();
+        if text.is_empty() {
+            return;
+        }
+        if self.replaying() {
+            self.add("◘", tr("relecture en cours : pas d'ordre ni de commande (F3 pour la quitter)", "replay running: no order nor command (F3 to leave it)"), "yellow");
+            return;
+        }
+        self.once.lock().unwrap().insert(text.to_string());
+        self.pad_resume();
+        self.orders.lock().unwrap().push_back((text.to_string(), None));
+        self.save_orders();
+        let after = if self.running() { tr(" (après l'étape en cours)", " (after the running step)") } else { "" };
+        self.add("♦", &trf!("ordre : {text}{after}", "order: {text}{after}"), "user");
+        self.wake();
+    }
+
     /// The orders waiting that the owner removed from ordres.md (its editor): dropped (one-off ones stay).
     pub fn drop_unkept(&self, game: &str) {
         if game != sys::current_game() {
@@ -1406,10 +1426,6 @@ impl Worker {
         }
     }
 
-    /// After a step: a step in which a `./g` command got through clears the count; an auto step in which none did
-    /// adds one, and AUTO_FAIL_LIMIT of them in a row stop auto mode (said in the feed). `skip`: a step cut by the
-    /// usage limit or by a change of model or effort, which says nothing about the game (a step the owner stopped
-    /// neither).
     /// The (model, effort) a step gets, and its difficulty level when the model or the effort is "auto" (`LEVELS`):
     /// the game's recorded level, at least "normale" for an owner's order (`auto` false).
     pub fn tuned(&self, game: &str, auto: bool) -> (String, String, Option<usize>) {
@@ -1448,6 +1464,10 @@ impl Worker {
         }
     }
 
+    /// After a step: a step in which a `./g` command got through clears the count; an auto step in which none did
+    /// adds one, and AUTO_FAIL_LIMIT of them in a row stop auto mode (said in the feed). `skip`: a step cut by the
+    /// usage limit or by a change of model or effort, which says nothing about the game (a step the owner stopped
+    /// neither).
     fn count_auto_failure(&self, auto: bool, played: bool, skip: bool) {
         if skip || self.stopped.load(Ordering::SeqCst) {
             return;

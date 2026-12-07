@@ -8,7 +8,11 @@
 //! game changes box; ◀ ▶ and the box picker show the others. Each Pokémon: its party icon, its level, a star when
 //! shiny, an egg drawn for an egg; its name (panel's language), nickname, level, gender and item in a bubble under
 //! the mouse. Nothing moves by itself (no repaint asked).
+//!
+//! A right click picks a Pokémon (several, from any box: a gold frame and tick): under the box, an order for the
+//! agent about them (box_orders.rs); `view` returns it.
 
+use crate::box_orders::{Orders, When};
 use crate::fonts::{self, mono};
 use crate::model::{col, hex};
 use crate::ui::IconOf;
@@ -45,6 +49,8 @@ pub struct BoxState {
     test_narrow: bool,
     /// the list picked instead of the places (OPEN=boxes-list)
     list: bool,
+    /// the Pokémon picked with a right click and the order about them
+    orders: Orders,
 }
 
 fn word<'a>(lang: &str, fr: &'a str, en: &'a str) -> &'a str {
@@ -60,7 +66,7 @@ fn bold(size: f32) -> FontId {
 }
 
 /// A Pokémon's species name in the panel's language.
-fn name<'a>(m: &'a Value, lang: &str) -> &'a str {
+pub(crate) fn name<'a>(m: &'a Value, lang: &str) -> &'a str {
     let key = match lang {
         "en" => "name_en",
         "jp" => "name_jp",
@@ -70,7 +76,7 @@ fn name<'a>(m: &'a Value, lang: &str) -> &'a str {
 }
 
 /// The level as the panel writes it ("" for an egg).
-fn level(m: &Value, lang: &str) -> String {
+pub(crate) fn level(m: &Value, lang: &str) -> String {
     if m["egg"].as_bool() == Some(true) {
         String::new()
     } else {
@@ -78,7 +84,8 @@ fn level(m: &Value, lang: &str) -> String {
     }
 }
 
-pub fn view(ui: &mut egui::Ui, g: &Value, lang: &str, st: &mut BoxState, icon: IconOf) {
+/// Draws the tab; returns the order written about the Pokémon picked, and when it goes.
+pub fn view(ui: &mut egui::Ui, g: &Value, lang: &str, st: &mut BoxState, icon: IconOf) -> Option<(String, When)> {
     if st.test_narrow {
         // (test: the narrowest panel, 360 points with its margins, in a window of any size)
         let r = Rect::from_min_size(ui.cursor().min, vec2(360.0 - 14.0, ui.available_height()));
@@ -88,20 +95,20 @@ pub fn view(ui: &mut egui::Ui, g: &Value, lang: &str, st: &mut BoxState, icon: I
     tab(ui, g, lang, st, icon)
 }
 
-fn tab(ui: &mut egui::Ui, g: &Value, lang: &str, st: &mut BoxState, icon: IconOf) {
+fn tab(ui: &mut egui::Ui, g: &Value, lang: &str, st: &mut BoxState, icon: IconOf) -> Option<(String, When)> {
     let font = mono(SIDE);
     let small = mono(SIDE - 2.0);
     let b = &g["boxes"];
     if b["none"].as_bool() == Some(true) {
         let t = word(lang, "Pas de boîtes de PC dans ce jeu (Donjon Mystère).", "No PC boxes in this game (Mystery Dungeon).");
         ui.label(RichText::new(t).font(font).color(col::DIM));
-        return;
+        return None;
     }
     let file = b["file"].as_str().unwrap_or("");
     if file.is_empty() {
         let t = word(lang, "boîtes du PC illisibles pour l'instant (écran titre, ou pas encore lues)", "PC boxes not readable yet (title screen, or not read yet)");
         ui.label(RichText::new(t).font(font).color(col::DIM));
-        return;
+        return None;
     }
     let stamp = b["stamp"].as_u64().unwrap_or(0);
     if st.file != file || st.stamp != stamp || st.data.is_none() {
@@ -117,11 +124,11 @@ fn tab(ui: &mut egui::Ui, g: &Value, lang: &str, st: &mut BoxState, icon: IconOf
     }
     let Some(data) = st.data.as_ref() else {
         ui.label(RichText::new(word(lang, "boîtes du PC : fichier illisible", "PC boxes: file not readable")).font(font).color(col::DIM));
-        return;
+        return None;
     };
     let boxes = data["boxes"].as_array().map(Vec::as_slice).unwrap_or(&[]);
     if boxes.is_empty() {
-        return;
+        return None;
     }
     let n = boxes.len();
     let current = (b["current"].as_u64().or(data["current"].as_u64()).unwrap_or(0) as usize).min(n - 1);
@@ -134,6 +141,9 @@ fn tab(ui: &mut egui::Ui, g: &Value, lang: &str, st: &mut BoxState, icon: IconOf
         st.test_narrow = open == "boxes-narrow";
         st.list = open == "boxes-list";
         st.current = Some(current);
+        if open.starts_with("boxes-pick") {
+            st.orders.test_picks(current, &boxes[current], &open);
+        }
     }
 
     // the game changed box (the agent at the PC): the tab follows it
@@ -195,16 +205,35 @@ fn tab(ui: &mut egui::Ui, g: &Value, lang: &str, st: &mut BoxState, icon: IconOf
     });
     ui.add_space(4.0);
 
-    let width = ui.available_width() - 12.0;
+    // the box above, the order panel below it (its height: last frame's)
+    st.orders.keep_valid(boxes);
+    let full = ui.available_rect_before_wrap();
+    let panel_h = st.orders.height.max(fonts::px(SIDE) + 8.0).min(full.height() * 0.6);
+    let split = full.bottom() - panel_h;
+    let top_down = |r: Rect| egui::UiBuilder::new().max_rect(r).layout(egui::Layout::top_down(Align::Min));
+    let mut box_ui = ui.new_child(top_down(Rect::from_min_max(full.min, pos2(full.right(), split))));
+    let width = box_ui.available_width() - 12.0;
     let ppp = ui.ctx().pixels_per_point();
-    let mut hover: Option<(&Value, egui::Pos2)> = None;
-    let places = Places { mons, capacity, lang, width, ppp, test_hover: st.test_hover };
+    let picked: Vec<usize> = (0..capacity).filter(|&k| st.orders.is_picked(shown, k)).collect();
+    let mut ptr = Pointer::default();
+    let places = Places { mons, capacity, lang, width, ppp, test_hover: st.test_hover, picked };
     if st.list {
-        places.list_view(ui, &mut hover, icon);
+        places.list_view(&mut box_ui, &mut ptr, icon);
     } else {
-        places.grid_view(ui, grid, &mut hover, icon);
+        places.grid_view(&mut box_ui, grid, &mut ptr, icon);
     }
-    if let Some((m, at)) = hover {
+    if let Some(k) = ptr.right {
+        st.orders.toggle(shown, k, &mons[k]);
+    }
+    let mut panel_ui = ui.new_child(top_down(Rect::from_min_max(pos2(full.left() + 4.0, split + 4.0), pos2(full.right() - 12.0, full.bottom()))));
+    let order = st.orders.panel(&mut panel_ui, data, g, lang);
+    let used = panel_ui.min_rect().height() + 8.0;
+    if (used - st.orders.height).abs() > 0.5 {
+        st.orders.height = used;
+        ui.ctx().request_repaint();
+    }
+    ui.advance_cursor_after_rect(full);
+    if let Some((m, at)) = ptr.hover {
         // a Pokémon: its whole team card, unfolded (what the engine read of it: stats, moves, ability...); an egg,
         // or a file of an older engine (no stats in it), the small bubble
         if m["egg"].as_bool() != Some(true) && m["stats"].is_object() {
@@ -213,6 +242,7 @@ fn tab(ui: &mut egui::Ui, g: &Value, lang: &str, st: &mut BoxState, icon: IconOf
             bubble(ui.ctx(), at, m, lang);
         }
     }
+    order
 }
 
 /// The box picker (`label`: the box shown), each box with its count and the game's one marked; returns the box
@@ -255,7 +285,8 @@ fn back_button(ui: &mut egui::Ui, lang: &str) -> bool {
 }
 
 /// The box shown, as the grid's tiles and the list's lines draw it: its places (null: free), how many it has, the
-/// panel's language and width; `test_hover` (test): the first Pokémon's bubble, as if the mouse were on it.
+/// panel's language and width; `test_hover` (test): the first Pokémon's bubble, as if the mouse were on it;
+/// `picked`: the places picked for an order.
 struct Places<'a> {
     mons: &'a [Value],
     capacity: usize,
@@ -263,6 +294,14 @@ struct Places<'a> {
     width: f32,
     ppp: f32,
     test_hover: bool,
+    picked: Vec<usize>,
+}
+
+/// What the mouse does on the box: the Pokémon under it and where its bubble goes; the place right-clicked.
+#[derive(Default)]
+struct Pointer<'a> {
+    hover: Option<(&'a Value, egui::Pos2)>,
+    right: Option<usize>,
 }
 
 /// The grid's measures: its columns, a tile's width and height, the gap between tiles, a tile's icon height.
@@ -275,9 +314,9 @@ struct Tiles {
 }
 
 impl<'a> Places<'a> {
-    /// The places: `grid` columns (6; 5 for a Gen 1 / 2 box), tiles as wide as the panel lets them; `hover`: the Pokémon under the mouse and
-    /// where its bubble goes.
-    fn grid_view(&self, ui: &mut egui::Ui, grid: usize, hover: &mut Option<(&'a Value, egui::Pos2)>, icon: IconOf) {
+    /// The places: `grid` columns (6; 5 for a Gen 1 / 2 box), tiles as wide as the panel lets them; `ptr`: the
+    /// Pokémon under the mouse, the place right-clicked.
+    fn grid_view(&self, ui: &mut egui::Ui, grid: usize, ptr: &mut Pointer<'a>, icon: IconOf) {
         let gap = 4.0;
         let tile_w = ((self.width - gap * (grid - 1) as f32) / grid as f32).floor();
         let num_h = fonts::px(SIDE - 3.0) + 2.0;
@@ -288,13 +327,13 @@ impl<'a> Places<'a> {
         egui::ScrollArea::vertical().id_salt("box-grid").auto_shrink([false, false]).show_rows(ui, tile_h + gap, rows, |ui, range| {
             for r in range {
                 let (row, _) = ui.allocate_exact_size(vec2(self.width, tile_h + gap), Sense::hover());
-                self.grid_row(ui, row, r, &tiles, hover, icon);
+                self.grid_row(ui, row, r, &tiles, ptr, icon);
             }
         });
     }
 
-    /// Row `r` of the grid's tiles in `row`: each place's icon, held item, level and shiny mark.
-    fn grid_row(&self, ui: &mut egui::Ui, row: Rect, r: usize, t: &Tiles, hover: &mut Option<(&'a Value, egui::Pos2)>, icon: IconOf) {
+    /// Row `r` of the grid's tiles in `row`: each place's icon, held item, level and shiny mark, and the pick's.
+    fn grid_row(&self, ui: &mut egui::Ui, row: Rect, r: usize, t: &Tiles, ptr: &mut Pointer<'a>, icon: IconOf) {
         let tiny = mono(SIDE - 3.0);
         for c in 0..t.grid {
             let i = r * t.grid + c;
@@ -304,6 +343,7 @@ impl<'a> Places<'a> {
             let m = self.mons.get(i).filter(|m| !m.is_null());
             let rect = Rect::from_min_size(pos2(row.left() + c as f32 * (t.tile_w + t.gap), row.top()), vec2(t.tile_w, t.tile_h));
             let on = m.is_some() && ui.rect_contains_pointer(rect);
+            let picked = self.picked.contains(&i);
             let pt = ui.painter();
             let fill = if on {
                 HOVER
@@ -312,8 +352,12 @@ impl<'a> Places<'a> {
             } else {
                 TILE_EMPTY
             };
-            pt.rect(rect, 6.0, fill, Stroke::new(1.0, if on { col::GREY } else { LINE }), StrokeKind::Inside);
+            let edge = if picked { Stroke::new(2.0, col::GOLD) } else { Stroke::new(1.0, if on { col::GREY } else { LINE }) };
+            pt.rect(rect, 6.0, fill, edge, StrokeKind::Inside);
             let Some(m) = m else { continue };
+            if ui.interact(rect, egui::Id::new(("box-place", i)), Sense::click()).secondary_clicked() {
+                ptr.right = Some(i);
+            }
             let slot = Rect::from_min_size(rect.min + vec2(2.0, 4.0), vec2(t.tile_w - 4.0, t.icon_h));
             mon_icon(pt, slot, m, icon, self.ppp);
             // the held item, small in the tile's bottom right corner (as the games' boxes mark it; beside
@@ -323,37 +367,46 @@ impl<'a> Places<'a> {
             if m["shiny"].as_bool() == Some(true) {
                 sparkle(pt, pos2(rect.left() + 9.0, rect.top() + 9.0), 5.0);
             }
-            if on || (self.test_hover && hover.is_none()) {
+            if picked {
+                tick(pt, pos2(rect.right() - 9.0, rect.top() + 9.0), 6.0);
+            }
+            if on || (self.test_hover && ptr.hover.is_none()) {
                 let at = if on { ui.ctx().pointer_latest_pos().unwrap_or(rect.center()) } else { rect.center() };
-                *hover = Some((m, at));
+                ptr.hover = Some((m, at));
             }
         }
     }
 
-    /// The list (as Gen 1 / 2's PC shows a box; any game's box on "liste"); `hover` as `grid_view`'s.
-    fn list_view(&self, ui: &mut egui::Ui, hover: &mut Option<(&'a Value, egui::Pos2)>, icon: IconOf) {
+    /// The list (as Gen 1 / 2's PC shows a box; any game's box on "liste"); `ptr` as `grid_view`'s.
+    fn list_view(&self, ui: &mut egui::Ui, ptr: &mut Pointer<'a>, icon: IconOf) {
         let row_h = (fonts::px(SIDE) + 12.0).max(28.0);
         let num_w = ui.fonts(|f| f.layout_no_wrap("00".into(), mono(SIDE - 2.0), Color32::WHITE).size().x);
         let used = self.mons.iter().filter(|m| !m.is_null()).count();
         egui::ScrollArea::vertical().id_salt("box-list").auto_shrink([false, false]).show_rows(ui, row_h, self.capacity, |ui, range| {
             for i in range {
-                self.list_line(ui, i, used, (row_h, num_w), hover, icon);
+                self.list_line(ui, i, used, (row_h, num_w), ptr, icon);
             }
         });
     }
 
     /// Line `i` of the list (`used`: how many places are taken, the first free one says so): its number, icon, name,
     /// nickname, held item, shiny mark and level. `(row_h, num_w)`: a line's height, the numbers' width.
-    fn list_line(&self, ui: &mut egui::Ui, i: usize, used: usize, (row_h, num_w): (f32, f32), hover: &mut Option<(&'a Value, egui::Pos2)>, icon: IconOf) {
+    fn list_line(&self, ui: &mut egui::Ui, i: usize, used: usize, (row_h, num_w): (f32, f32), ptr: &mut Pointer<'a>, icon: IconOf) {
         let (font, small) = (mono(SIDE), mono(SIDE - 2.0));
         let lang = self.lang;
         let m = self.mons.get(i).filter(|m| !m.is_null());
-        let (rect, resp) = ui.allocate_exact_size(vec2(self.width, row_h), Sense::hover());
+        let (rect, resp) = ui.allocate_exact_size(vec2(self.width, row_h), Sense::click());
         let pt = ui.painter();
         if resp.hovered() && m.is_some() {
             pt.rect_filled(rect, 5.0, HOVER);
         } else if i % 2 == 1 {
             pt.rect_filled(rect, 5.0, STRIPE);
+        }
+        if m.is_some() && resp.secondary_clicked() {
+            ptr.right = Some(i);
+        }
+        if self.picked.contains(&i) {
+            pt.rect_stroke(rect, 5.0, Stroke::new(2.0, col::GOLD), StrokeKind::Inside);
         }
         let y = rect.center().y;
         pt.text(pos2(rect.left() + 8.0, y), Align2::LEFT_CENTER, format!("{:02}", i + 1), small.clone(), if m.is_some() { col::GREY } else { col::TIME });
@@ -379,9 +432,12 @@ impl<'a> Places<'a> {
         if m["shiny"].as_bool() == Some(true) {
             sparkle(pt, pos2(x + 5.0, y), 5.0);
         }
-        pt.text(pos2(rect.right() - 8.0, y), Align2::RIGHT_CENTER, level(m, lang), small, col::LIGHT);
-        if resp.hovered() || (self.test_hover && hover.is_none()) {
-            *hover = Some((m, ui.ctx().pointer_latest_pos().filter(|_| resp.hovered()).unwrap_or(rect.center())));
+        let g = pt.text(pos2(rect.right() - 8.0, y), Align2::RIGHT_CENTER, level(m, lang), small, col::LIGHT);
+        if self.picked.contains(&i) {
+            tick(pt, pos2(g.left() - 14.0, y), 6.0);
+        }
+        if resp.hovered() || (self.test_hover && ptr.hover.is_none()) {
+            ptr.hover = Some((m, ui.ctx().pointer_latest_pos().filter(|_| resp.hovered()).unwrap_or(rect.center())));
         }
     }
 }
@@ -449,6 +505,13 @@ fn egg(p: &egui::Painter, c: egui::Pos2, r: f32) {
     for (dx, dy, s) in [(-0.35, -0.35, 0.22), (0.3, 0.05, 0.26), (-0.2, 0.5, 0.18)] {
         p.circle_filled(c + vec2(dx * r, dy * r), s * r, hex(0x6cbf5a));
     }
+}
+
+/// A pick's mark: a gold disc with a dark tick.
+fn tick(p: &egui::Painter, c: egui::Pos2, r: f32) {
+    p.circle_filled(c, r, col::GOLD);
+    let pts = vec![c + vec2(-0.5 * r, 0.0), c + vec2(-0.12 * r, 0.42 * r), c + vec2(0.5 * r, -0.38 * r)];
+    p.add(Shape::line(pts, Stroke::new(1.6, hex(0x101010))));
 }
 
 /// A shiny's mark: a small gold four-point star (not convex: drawn as triangles from its centre).

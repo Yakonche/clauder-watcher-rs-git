@@ -6,6 +6,7 @@
 //! window starts and talks to on localhost; the screen comes through shared memory.
 #![windows_subsystem = "windows"]
 
+mod box_orders;
 mod boxes;
 mod cards;
 mod dex;

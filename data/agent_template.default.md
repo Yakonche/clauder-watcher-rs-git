@@ -123,6 +123,14 @@ Juste après chaque lecture de l'image, écris UNE phrase visible pour le propri
   le plus, garde-la si aucun ne vaut le coup pour l'instant, et note le choix dans memoire.md.
   Les CS servent sans limite mais leur attaque s'oublie mal (pas du tout en Gen 1) : mets-les plutôt sur
   un Pokémon de soutien que sur un combattant principal.
+- **Objets à tenir** (dès la Gen 2) : un objet tenu ne sert que porté par un Pokémon de l'**équipe**. Les plus
+  utiles font gagner plus d'argent (PIÈCE RUNE / AMULET COIN : l'argent des combats doublé si son porteur y a
+  participé, donc sur un Pokémon qui entre dans les combats), plus d'expérience (MULTI EXP, ŒUF CHANCE / LUCKY
+  EGG) ou renforcent les attaques d'un type. Si memoire.md n'a pas encore de ligne « Objets tenus : », vérifie-les
+  dès cette étape : `./g box all` (sa dernière ligne dit les objets tenus dans les boîtes) et le sac. Un objet
+  utile qui dort au PC ou dans le sac va sur un Pokémon de l'équipe : au PC, reprends son porteur dans l'équipe,
+  PRENDS son objet (menu Pokémon → OBJET), redépose-le, puis DONNE l'objet. Note ensuite qui tient quoi, et
+  refais-le à chaque nouvel objet de ce genre.
 - Changer l'ordre hors combat : START → POKéMON → choisis le Pokémon (A) → {switch_note}.
 
 ## Combats
@@ -167,6 +175,9 @@ Juste après chaque lecture de l'image, écris UNE phrase visible pour le propri
   Une espèce jamais capturée ne se met pas K.O. : affaiblis-la (PV dans le rouge, attaque faible, statut si
   possible) puis `catch`. Garde toujours au moins 10 Balls et rachètes-en à chaque boutique.
   Note dans memoire.md les espèces manquées (fuite, K.O., plus de Balls) et où les retrouver.
+- **Pas de doublon** : une espèce « déjà capturé » ne se capture plus, sauf chromatique (ci-dessous). Pas de Ball
+  contre elle, même pour sortir d'un combat qui s'éternise : si ton Pokémon ne lui fait plus de dégâts
+  (BOUL'ARMURE, ARMURE, attaque « pas très efficace »), change de Pokémon ou fuis (`./g run`).
 - **Pokémon chromatique** (shiny : d'autres couleurs, des étincelles à son entrée ; 1 chance sur 8192, dès la
   Gen 2) : la ligne `ENEMY` dit « ★ CHROMATIQUE ». Un chromatique sauvage se capture **toujours**, même d'une
   espèce déjà prise. Dès qu'il apparaît, `./g save chromatique-<espèce>` ; ne le mets jamais K.O. et ne fuis
@@ -184,7 +195,7 @@ Juste après chaque lecture de l'image, écris UNE phrase visible pour le propri
     continue d'affaiblir au lieu de vider le sac ; chance déjà haute avec une Ball bon marché = lance-la.
   - Les Balls fortes ou spéciales là où elles changent quelque chose : Rapide Ball (Quick) au **premier tour**,
     avant toute attaque ; Filet Ball (Net) sur les types Eau et Insecte ; Sombre Ball (Dusk) la nuit ou en
-    grotte ; Chrono Ball (Timer) dans les combats qui durent ; Bis Ball (Repeat) sur une espèce déjà capturée ;
+    grotte ; Chrono Ball (Timer) dans les combats qui durent ; Bis Ball (Repeat) sur un chromatique d'une espèce déjà capturée ;
     Faiblo Ball (Nest) sur les bas niveaux ; Scuba Ball (Dive) sous l'eau ou sur l'eau ; Hyper Balls pour les
     espèces rares ou coriaces.
   - **Master Ball** : jamais sur un Pokémon ordinaire, même si c'est la seule Ball qui donne une bonne chance.

@@ -295,6 +295,12 @@ must not read it: the window passes `claudeMdExcludes` for this file (keep it th
   fields. Boîte bubble = full team card (`cards::bubble`). Boîte "cases" (default, every gen; `grid` columns from
   boxes.py: 6, or 5 for 20-place Gen 1/2 boxes; an old file's 1 → 5/6) or "liste" (`BoxState.list`, not saved).
   `_OPEN=options*|dex*|boxes*` (`boxes-list`: the list).
+- Boîte orders (`box_orders.rs`, 2026-12-07): right click picks Pokémon (any box; `Pick` keeps the uid, dropped by
+  `keep_valid` when the place changes), gold frame + tick; panel under the box (its height = last frame's, ≤ 60 %):
+  Renommer (one ≤ 10-letter field each, eggs none), Relâcher (checkbox first), Objet (bag minus key/tm pockets; not
+  Gen 1), Ordre libre. Order names species, level, gender, nickname, box and place (`describe`); buttons Maintenant
+  (`order_once`) / Après l'étape (`worker.order_once_later`), never kept in ordres.md. Snapshot writes
+  runtime/snapshot-order.txt. `_OPEN=boxes-pick|boxes-pick-release|-item|-free`.
 - Card hover bubble = `states/<game>/resume.webp` (screen at each autosave). `_FOLD=1` unfolds every card. `item_mark`
   (cards/boxes): gender sign; held item icon on a dark disc at the icon's bottom right.
 - Bag bubble (`item_bubble`, tooltip layer): name, count, description (340 pt lines), TM/HM move. `_OPEN=bag` /
@@ -410,7 +416,9 @@ must not read it: the window passes `claudeMdExcludes` for this file (keep it th
   trainer name, Gen 5 block +0x600).
 - `./g state` party lines show gender + held item; `bag:`/`league:` only for `state`. `league` (Hall of Fame): Gen 1
   `wNumHoFTeams`, Gen 2 `wHallOfFameCount`, Gen 3 FLAG_SYS_GAME_CLEAR.
-- `./g box [n|all]`, `./g box goto <place>|goto equipe <k>` (one arrow per press, cursor re-read, max 60).
+- `./g box [n|all]`, `./g box goto <place>|goto equipe <k>` (one arrow per press, cursor re-read, max 60). `box all`'s
+  list leaves items out; its last line `held_line` lists the stored Pokémon holding one (Gen 2+), for the template's
+  "Objets à tenir" rule (an Amulet Coin forgotten on a boxed Togetic in Crystal, 2026-12-07).
 - `emu.NdsEmu` (subclass of `MgbaEmu`, melonDS DS, BIOS in `cores/system/`). `NdsEmu.OPTIONS`: network off (else probes
   adapters), no cursor, fixed firmware name. Frame 256×384 XRGB8888, 59.83 fps; main RAM 0x02000000; state ~19.7 MB.
   Pointer spans the whole frame: bottom (x,y) = ((x/255·2−1)·0x7FFF, ((192+y)/383·2−1)·0x7FFF). Shared frame ≤256×384
@@ -1006,6 +1014,9 @@ Sky (European ROM):
   `balls.pick(rare=True)` takes the best chance whatever the price (never the Master Ball). Checked live in a dev
   copy: Crystal's red Gyarados (Lake of Rage, really shiny), an Emerald Skarmory made shiny in its battle copy; Gen
   4/5 not live (no wild-battle state). Template rule: catch a wild shiny always, `save chromatique-<espèce>`.
+  No duplicates otherwise (template "Pas de doublon", 2026-12-07): Crystal's agent once balled a 2nd Geodude
+  (DVs aea6, not shiny) because its Metapod could not hurt it; Gen 1/2 balls go by `press`, so only the rule
+  stops it — switch or `run` instead.
   Cards: three twinkling gold stars (`cards.rs shiny_sparkles`, a 1.4 s cycle, repaint every 40 ms while shown),
   no word; the box bubble writes "Shiny" (FR and EN).
 - Shiny pictures (`icons.py`: `<dex>s.png` / `<dex>sb.png` beside the normal ones, the `shiny` file says they are

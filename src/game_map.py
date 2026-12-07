@@ -576,14 +576,7 @@ class MapMixin:
                     break
                 self.tick(2)
         if res.startswith("walked") and self.gen in (1, 2):
-            # (the last step can bring the message: the Repel's 200th step; its box opens a few frames after the step)
-            done = int(res.split()[1])
-            for _ in range(6):
-                if self.r.in_battle():
-                    return f"battle started after {done} steps"
-                if (said := self.field_message12()) is not None:
-                    return self.dialogue12(done, said)
-                self.tick(2)
+            res = self.after_walk12(res)
         if res.startswith("walked") and self.gen == 3:
             # a step onto a door ends before the door opens: the map changes a moment later (else the next
             # command found itself in another map)
@@ -803,6 +796,18 @@ class MapMixin:
                     return f"battle started after {done - (self.r.position()[1:] == before[1:])} steps"
                 return f"map changed after {done} steps"
         return f"walked {done} steps"
+
+    def after_walk12(self, res):
+        """walk, Gen 1/2, all steps walked: the battle or the message the last step brought (the Repel's 200th step:
+        its box opens a few frames after the step), else `res` as it was."""
+        done = int(res.split()[1])
+        for _ in range(6):
+            if self.r.in_battle():
+                return f"battle started after {done} steps"
+            if (said := self.field_message12()) is not None:
+                return self.dialogue12(done, said)
+            self.tick(2)
+        return res
 
     @staticmethod
     def dialogue12(done, said):
