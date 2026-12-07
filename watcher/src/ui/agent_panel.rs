@@ -57,6 +57,13 @@ impl App {
                 }
             }
         }
+        // the step's context against the model's window (learned from Claude Code's result; 1 M by default)
+        if let Some(r) = run {
+            let window = st["ctx_window"][&r.model].as_u64().unwrap_or(1_000_000).max(1);
+            let pct = r.ctx as f64 * 100.0 / window as f64;
+            let w = if window >= 1_000_000 { format!("{} M", window / 1_000_000) } else { fmt_n(window) };
+            gauges.push((tr("contexte", "context").into(), pct, format!("{} / {w}", fmt_n(r.ctx))));
+        }
         if let Some(c) = &figures.credits {
             let mut v = if let Some(limit) = c.limit {
                 let left = money((limit - c.used).max(0.0), &c.currency);
@@ -102,6 +109,9 @@ impl App {
         rows.push((String::new(), vec![]));
         if let Some(r) = run {
             let mut v = vec![sp(&r.model, col::MAG), sp(" · effort ", col::LIGHT), sp(&r.effort, col::MAG)];
+            // (an "auto" setting: what it gives this step)
+            let (model, effort, _) = self.worker.tuned(&sys::current_game(), r.order == "auto");
+            let (model, effort) = (model.as_str(), effort.as_str());
             if r.model != model || r.effort != effort {
                 // a new setting was picked: the step is about to go on with it
                 v.extend([sp(" → ", col::LIGHT), sp(model, col::GOLD), sp(" · ", col::LIGHT), sp(effort, col::GOLD), sp(tr(" (reprise…)", " (resuming…)"), col::DIM)]);
@@ -153,10 +163,15 @@ impl App {
         rows.push((tr("temps agent", "agent time").into(), vec![
             sp(game_t, col::LIGHT), sp(trf!(" · {all_t} en tout", " · {all_t} in all"), col::DIM),
         ]));
-        rows.push((tr("réglages", "settings").into(), vec![
-            sp(model, col::MAG), sp(" · ", col::LIGHT), sp(effort, col::MAG), sp(" · auto ", col::LIGHT),
-            if auto { sp("ON", col::GREEN) } else { sp("off", col::DIM) },
-        ]));
+        let mut set = vec![sp(model, col::MAG), sp(" · ", col::LIGHT), sp(effort, col::MAG)];
+        if model == AUTO || effort == AUTO {
+            // what the next auto step gets
+            let (m, e, level) = self.worker.tuned(&sys::current_game(), true);
+            let name = level.map(level_name).unwrap_or("");
+            set.push(sp(trf!(" (suivante : {name} → {m} · {e})", " (next: {name} → {m} · {e})"), col::DIM));
+        }
+        set.extend([sp(" · auto ", col::LIGHT), if auto { sp("ON", col::GREEN) } else { sp("off", col::DIM) }]);
+        rows.push((tr("réglages", "settings").into(), set));
         if !note.is_empty() {
             rows.push(("note".into(), vec![sp(note, col::YELLOW)]));
         }

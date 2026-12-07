@@ -3,7 +3,7 @@
 Each reader has `boxes()` (None when not readable), the same schema in every generation:
     {"current": index of the game's current box, "capacity": places per box,
      "boxes": [{"name": the box's name as the game has it, "mons": [None | {"slot", "species", "dex", "level", "nick",
-               "uid", "gender": 0 / 1 / None, "shiny", "item", "egg"}, ...]}, ...]}
+               "uid", "gender": 0 / 1 / None, "shiny", "item", "egg"(, "form": forms.py)}, ...]}, ...]}
 (Gen 1 / 2: a box is a list, its Pokémon always at the first places; Gen 3 to 5: a grid of 6 columns. The file's
 "grid": the columns the window's places take, 6, or 5 for a box of 20 places; the window also has the list.)
 
@@ -33,6 +33,19 @@ LIST = menus.Menu()
 
 VERSION = 1
 _LAST = {}   # game -> (content key, stamp, written file's summary)
+_SHINY = {}   # game -> the national numbers of the shiny Pokémon in the boxes (eggs left out), as last read
+_FORMS = {}   # game -> {(national number, form, shiny)} of the boxes' Pokémon (eggs left out), as last read
+
+
+def shiny_dex(game):
+    """The species of the shiny Pokémon in the PC's boxes, as last read (the window's Pokédex: its shiny mark)."""
+    return _SHINY.get(game.name, set())
+
+
+def form_rows(game):
+    """(national number, form, shiny) of the Pokémon in the PC's boxes, as last read (the window's Pokédex: the
+    forms the player has; forms.peek)."""
+    return _FORMS.get(game.name, set())
 
 
 @lru_cache(None)
@@ -121,11 +134,16 @@ def peek(game):
         key = (b["current"], b["capacity"], tuple(
             (box["name"], tuple(m and (m.get("uid"), m.get("species"), m.get("level"), m.get("nick"), m.get("item"),
                                        m.get("egg"), m.get("shiny"), m.get("gender"), m.get("exp"), m.get("hp"),
+                                       m.get("form"),
                                        tuple((v.get("name"), v.get("pp"), v.get("max_pp")) for v in m.get("moves") or ()))
                                 for m in box["mons"]))
             for box in b["boxes"]))
         old = _LAST.get(game.name)
         if not old or old[0] != key:
+            _SHINY[game.name] = {m.get("dex") for box in b["boxes"] for m in box["mons"]
+                                 if m and m.get("shiny") and not m.get("egg") and m.get("dex")}
+            _FORMS[game.name] = {(m.get("dex"), m.get("form", 0), bool(m.get("shiny"))) for box in b["boxes"]
+                                 for m in box["mons"] if m and not m.get("egg") and m.get("dex")}
             text = json.dumps(_content(game, b), ensure_ascii=False)
             path = games.RUNTIME / f"boxes-{game.name}.json"
             tmp = path.with_suffix(".tmp")

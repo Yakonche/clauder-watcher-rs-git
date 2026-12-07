@@ -4,6 +4,7 @@ Addresses: games.gba_symbols (pret English table + language patch). Structure of
 include/global.h and include/pokemon.h (identical for the French builds). Species/move/item data
 and their French names: data/gen3/*.json (extracted by pokebot-gen3).
 """
+import forms
 import games
 import numpy as np
 import pokerus
@@ -309,6 +310,7 @@ class Gen3Reader(WorldMixin, TextMixin, MenusMixin, BagMixin, RegionMapMixin, De
             "item": self.local(self.items[item]) if 0 < item < len(self.items) else "",
             "gender": gender3(sp, personality), "shiny": shiny.from_ids(ot_id, personality),
             "pokerus": pokerus.state(sub["M"]["pokerus"]),
+            **forms.gen3_form(self.name, sp.get("national_dex_number") or 0, personality),
         }
 
     def party(self):

@@ -7,7 +7,7 @@ use crate::model::{col, dollars, en, fmt_n, fmt_t, hex, money, tr, Diff, Entry, 
 use crate::trf;
 use crate::sys::{self, Frames};
 use crate::usage;
-use crate::worker::{title_of, Worker, EFFORTS, MODELS, SPEEDS};
+use crate::worker::{level_name, title_of, Worker, AUTO, EFFORTS, MODELS, SPEEDS};
 use crate::fonts::{self, mono};
 use crate::{cards, minimap};
 use eframe::egui::{

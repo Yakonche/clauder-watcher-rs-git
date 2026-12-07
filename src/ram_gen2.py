@@ -3,6 +3,7 @@ module ram re-exports it.
 """
 import numpy as np
 
+import forms
 import games
 import mapart
 import pokerus
@@ -813,7 +814,7 @@ class Gen2Reader(Reader):
                                  bs["growth_rate"] if bs else 0)
             return {"slot": k, "species": species_name(self.species, sp), "dex": sp if 0 < sp < 252 else 0,
                     "level": level, "nick": "" if egg else nick, "uid": f"{m['ot_id']:04x}{dvs:04x}",
-                    "gender": gender, "shiny": shiny.gen2(dvs),
+                    "gender": gender, "shiny": shiny.gen2(dvs), **forms.gen2_form(sp, dvs),
                     "item": self.item_name(m["item"]) if m["item"] else "", "egg": egg,
                     "types": self.types_of(sp), "moves": self.moves_raw(m["moves"], m["pp"]), **card}
         return self.box_result((cur, tuple(names), tuple(raws)), cur, names,
@@ -848,7 +849,7 @@ class Gen2Reader(Reader):
                           "SPC": p["sp_atk"], "SPD_DEF": p["sp_def"]},
                 "moves": self.moves_raw(p["moves"], p["pp"]),
                 "item": self.item_name(p["item"]) if p["item"] else "",
-                "gender": self.gender2(sp, p["dvs"]), "shiny": shiny.gen2(p["dvs"]),
+                "gender": self.gender2(sp, p["dvs"]), "shiny": shiny.gen2(p["dvs"]), **forms.gen2_form(sp, p["dvs"]),
                 "pokerus": pokerus.state(p["pokerus_status"]),
                 "slot": i,
             })

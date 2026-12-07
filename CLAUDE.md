@@ -357,7 +357,17 @@ must not read it: the window passes `claudeMdExcludes` for this file (keep it th
   000 chars); history to `archive.md`. Context is mostly fixed (~200k per call): keep memoire.md and the generated
   CLAUDE.md small.
 - TRAP: agent Bash allows only `./g *` (dontAsk): shell loops, `$` (any quoting), grep patterns with braces, `<`/`>`,
-  escaped quotes are refused.
+  escaped quotes are refused. 120 steps (2026-12-07): 23 refusals, ≤2 per step (forgotten at the next fresh
+  conversation), 14 of them `for`/`while` loops: the template now says loops are refused, chain `./g a; ./g b`.
+- `--tools Bash,Read,Edit` (`AGENT_TOOLS`): the default built-ins (Task with the PC's agent list, Artifact, Cron,
+  Workflow, PowerShell, Monitor...) were ~36k of the ~43.6k tokens of every call. Step start context: ~47k → ~22k.
+- Auto model/effort (`AUTO`, default since 1.2.7; watch-state migrated once if left at opus/medium, key `auto_tune`):
+  `LEVELS` routine sonnet·medium, normale opus·medium, difficile opus·high, bloqué opus·xhigh. `LEVEL_ASK` appended to
+  a new conversation's prompt; `take_level` reads/strips the last line "Niveau prochaine étape : X" (last 400 chars);
+  `rate_next` stores `level[game]`, +1 after a failed step; an owner's order gets ≥ normale. `Worker::tuned` resolves
+  (also retune and the panel). Never Fable/Haiku.
+- Panel: "contexte" gauge = run ctx / `ctx_window[model]` (Claude Code result `modelUsage.*.contextWindow`, 1M default);
+  "réglages" shows what the next auto step gets. Test hook `OPEN=agent-run`.
 - `OBJECTIFS TERMINÉS` in an answer turns auto off. A usage-limit stop pauses until `Usage::full_until`.
 - Auto mode also stops after `AUTO_FAIL_LIMIT` (3) auto steps in a row in which no `./g` command got through
   (`count_auto_failure`: the step's Bash `./g` tool ids, a result counts unless is_error / `ERROR…` / Traceback). An
@@ -939,6 +949,10 @@ Sky (European ROM):
   run-up (`mach_climb`); goto re-plans after overshoot. Hints name the bike that reaches a target.
 - Gen 3 last-step battle: if PlayerAvatar.tileTransitionState is still 2 after 12 frames or a script runs, wait up to ~5
   s and report "battle started" / "interrupted by a dialogue".
+- Gen 1/2 field message (Repel wore off, trainer, phone call): `field_message12` = box on rows 12-17 (┌ row 12, └ row
+  17; Crystal's map sign is on rows 0-3). `walk` checks it before each step, on a blocked step and ≤12 frames after
+  the last step; returns "interrupted by a dialogue after N steps | lu : <text> (./g text)". Before (2026-12-05) each
+  goto after "Effet du REPOUSSE terminé." timed out ~17 s with "stopped at": agent chains looked hung.
 - Gen 3 region map cursor: 5 frames/cell, repeats while held: a normal press (10 frames) = 2 cells, `hold:right:2` = 1
   cell (`map_keys`).
 - Emerald Battle Pyramid: runtime map = 4× layout; `backup_map`/`full_map`/`walk_grid` take size from the runtime map.
@@ -1122,10 +1136,30 @@ Sky (European ROM):
   Gen 1/2 ROMs store imperial (metric worked out, exact factors, half up); the others metric (imperial as the
   English Gen 3 games print it: `imperial_of`, their 4.536 hg a pound; DS English pages' own text). `pokedex`
   merges the other-language ROM's own pair (`take_own_size`: English Red in French = Rouge's 6,9 kg, not 6,8 from
-  15.0 lbs). dex.rs only formats (dex.json VERSION 4). `DEX_KEEP_HYPHEN` keeps real compounds. `show`: Gen 1/2 seen = category; Gen
-  3-5 seen = nothing; caught = all. TRAPs: RSE `hoenn_dex_number` >202 is national order; `icons.names(151)` =
-  placeholder "??????????" (not fixed in icons.py); English FireRed cuts the category at the first space
-  (`_FRLG_CATEGORY_LOOP`); Black's texts are the 2nd file, White's the 1st (D/P, HG/SS opposite).
+  15.0 lbs). dex.rs only formats (dex.json VERSION 5: + `types` per species, the filter's; Gen 1 `ram_gen1.types_of`
+  from ROM base stats (Magnemite Electric only), Gen 2 `types_of`, Gen 3 data/gen3, DS entries). `DEX_KEEP_HYPHEN`
+  keeps real compounds. `show`: Gen 1/2 seen = category; Gen 3-5 seen = nothing; caught = all. TRAPs: RSE
+  `hoenn_dex_number` >202 is national order; `icons.names(151)` = placeholder "??????????" (not fixed in icons.py);
+  English FireRed cuts the category at the first space (`_FRLG_CATEGORY_LOOP`); Black's texts are the 2nd file,
+  White's the 1st (D/P, HG/SS opposite).
+- Tab filters (dex.rs, line over the bar): search (any language, accents folded, or a number), order (regional /
+  national / A→Z; Gen 1/2 national list made in dex.rs), shown (all/caught/not caught/seen/never), type, generation,
+  ★ shiny. `peek.pokedex.shiny` = shiny species in team + boxes (`game_peek`, `boxes.shiny_dex`, `pokedex.shiny_mask`):
+  no Pokédex before Gen 5 records shininess. Click pins a card (normal + `<n>s.png` shiny icon, page). TRAPs: take the
+  panel width before the filter row; combos live in child uis that `horizontal_wrapped` won't move (`end_row` by
+  hand); card text wraps at the column, not `PAGE_W`. Tests: OPEN=dex-filter, dex-card.
+- Forms (`forms.py`): team / box rows carry `form` (Gen 2/3 Unown letter (Gen 3 also the game's Deoxys: R/S Normal,
+  FR Attack, LG Defense, E Speed; none for Ultra Violet), Gen 4/5 block B +0x18 >> 3, HG/SS Pichu 1 = Spiky-eared).
+  `peek.pokedex.forms` {"<n>": seen/caught/shiny/have/have_shiny}: Gen 2 wUnownDex (caught, order) +
+  wFirstUnownSeen; Gen 3 SaveBlock2 unownPersonality (the one letter the dex shows); Gen 4 struct Pokedex slots
+  (`forms.DEX4`; TRAP: two-slot bytes start 0xFF = form 1 alone, read only with the seen bit; HG/SS Pichu slots 0 male
+  1 female 2 Spiky); Gen 5 +0x2FC regions seen / seen shiny (no caught per form). dex.json v6 `forms`: names
+  [FR, EN] per form of the species the dex or the rows can report (Gen 4/5 + Arceus, Gen 5 + Genesect; Gen 3 Deoxys
+  not listed: one form per game). Arceus/Genesect names written by hand (not read from ROMs); D/P dex offsets not
+  checked by a catch. Pictures: icons.py `forms` → `forms/<n>-<f>.png` (+b, s/sb for Unown/Deoxys), `formpics`
+  marker; Gen 2 Unown A..Z = front pics. Window `forms_part`: tile per form, bright = caught or have, dim = seen,
+  ● have, ★ gold have_shiny / grey seen shiny; no picture (Arceus types, Spiky Pichu): its name only. Test
+  OPEN=dex-forms (first species with forms seen).
 - Boxes: shared `boxes()` schema; `boxes.py` writes `runtime/boxes-<game>.json` on crc32 change; `boxmon.py` computes
   stats from base stats. Gen 2 current box in SRAM `sBox`; French Gen 2 uses English `ported_from` SRAM symbols. HG/SS
   and Gen 5 save "current box" on close: `boxes()` uses the box shown.

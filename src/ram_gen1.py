@@ -116,6 +116,7 @@ class Gen1Reader(Reader):
         mew = games.symbols(name).get("MewBaseStats") and games.rom_offset(name, "MewBaseStats")
         self.growth = {}
         self.base_stats = {}   # internal index -> (HP, attack, defence, speed, special): a boxed Pokémon's stats
+        self.dex_types = {}   # Pokédex number -> its types (the window's Pokédex filter)
         self.dex = {idx: self.rom[order + idx - 1] for idx in range(1, 191)}  # internal index -> Pokédex
         for idx in range(1, 191):
             dex = self.rom[order + idx - 1]
@@ -128,6 +129,11 @@ class Gen1Reader(Reader):
             bs = BASE_STATS.read(self.rom, at)
             self.growth[idx] = bs["growth_rate"]
             self.base_stats[idx] = tuple(bs["stats"])
+            t1, t2 = TYPES.get(bs["type1"], "?"), TYPES.get(bs["type2"], "?")
+            self.dex_types[dex] = [t1] if t1 == t2 else [t1, t2]
+
+    def types_of(self, dex):
+        return self.dex_types.get(dex) or ["?"]
 
     def fast_text(self):
         """The text speed set to fast (wOptions bits 0-3 = 1), as the options menu would: the agent reads every

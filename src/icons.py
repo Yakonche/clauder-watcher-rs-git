@@ -23,8 +23,13 @@ background) and <national dex>b.png (the second frame: the window swaps them lik
   mostly empty). Which palette a species takes is a table of the program (arm9, packed in the ROM of some
   games): one byte per species, found by the palettes of the first species, which did not change since Gen 3
   (Gen 5 writes the number twice in the byte, once for the male and once for the female).
+- Forms (`forms`, for the window's Pokédex cards): data/icons/<game>/forms/<dex>-<form>.png (+ b, and the shiny s / sb
+  where cheap), <form> the game's own form number, form 0 a copy of <dex>.png. Gen 2: the 26 Unown front pics
+  (UnownPicPointers); Gen 3: Unown B..? are internal species 413..439 of gMonIconTable; Gen 4 / Gen 5: the icon
+  archive keeps the forms after the species (G4_FORMS, G5_FORMS).
 """
 import json
+import shutil
 import struct
 from functools import lru_cache
 from pathlib import Path
@@ -43,6 +48,11 @@ SHINY_SUFFIX = "s"
 SHINY_DONE = "shiny"
 SHINY_MODULES = {3: "icons_shiny3", 4: "icons_shiny4", 5: "icons_shiny5"}
 GEN2_SHINY_PAIR = 4   # PokemonPalettes: a species' 8 bytes, its shiny pair of colours after the normal one
+# the forms' pictures: forms/<dex>-<form>.png (a subfolder: contact_sheet and build() count <dex>.png by int(stem)),
+# the `formpics` file says they were written (Gen 2-5)
+FORMS = "forms"
+FORMS_DONE = "formpics"
+FORMS_SHINY = (201, 386)   # (Unown, Deoxys: every form in the species' colours, so its shiny battle palette fits)
 
 
 @lru_cache(None)
@@ -401,27 +411,32 @@ def gen2_fronts(name, rom, shiny=False):
     8 bytes a species from 0, the normal pair of colours then the shiny one (`shiny`), between white and black)."""
     ptrs = gb_offset(name, "PokemonPicPointers")
     unown = gb_offset(name, "UnownPicPointers")
-    base = gb_offset(name, "BaseData")
-    pals = gb_offset(name, "PokemonPalettes")
     out = {}
     for dex in range(1, 252):
         try:
-            at = unown if dex == 201 else ptrs + 6 * (dex - 1)
-            bank = gen2_pic_bank(name, rom, rom[at])
-            data = gen2_lz(rom, _banked(bank, _gb_word(rom, at + 1)))
-            size = rom[base + 0x20 * (dex - 1) + 17]
-            w, h = size >> 4, size & 15
-            if rom[base + 0x20 * (dex - 1)] != dex or not w or len(data) < 16 * w * h:
-                continue
-            tiles = [tile_2bpp(data[16 * k:16 * k + 16]) for k in range(w * h)]
-            idx = np.hstack([np.vstack(tiles[c * h:c * h + h]) for c in range(w)])
-            pair = pals + 8 * dex + (GEN2_SHINY_PAIR if shiny else 0)   # (2 colours, 2 bytes each)
-            middle = [bgr555(_gb_word(rom, pair + 2 * c)) for c in (0, 1)]
-            colours = [(255, 255, 255, 255)] + middle + [(0, 0, 0, 255)]
-            out[dex] = front_frames(idx, colours)
+            out[dex] = gen2_front(name, rom, unown if dex == 201 else ptrs + 6 * (dex - 1), dex, shiny)
         except (ValueError, IndexError):
             continue   # (that species keeps its party icon)
     return out
+
+
+def gen2_front(name, rom, at, dex, shiny=False):
+    """(first, second) of the front pic whose bank and pointer are at `at` (PokemonPicPointers, UnownPicPointers: 6
+    bytes an entry, the front's first), sized and coloured as species `dex`; ValueError when it is not one."""
+    base = gb_offset(name, "BaseData")
+    pals = gb_offset(name, "PokemonPalettes")
+    bank = gen2_pic_bank(name, rom, rom[at])
+    data = gen2_lz(rom, _banked(bank, _gb_word(rom, at + 1)))
+    size = rom[base + 0x20 * (dex - 1) + 17]
+    w, h = size >> 4, size & 15
+    if rom[base + 0x20 * (dex - 1)] != dex or not w or len(data) < 16 * w * h:
+        raise ValueError("not a front pic")
+    tiles = [tile_2bpp(data[16 * k:16 * k + 16]) for k in range(w * h)]
+    idx = np.hstack([np.vstack(tiles[c * h:c * h + h]) for c in range(w)])
+    pair = pals + 8 * dex + (GEN2_SHINY_PAIR if shiny else 0)   # (2 colours, 2 bytes each)
+    middle = [bgr555(_gb_word(rom, pair + 2 * c)) for c in (0, 1)]
+    colours = [(255, 255, 255, 255)] + middle + [(0, 0, 0, 255)]
+    return front_frames(idx, colours)
 
 
 # --- Gen 3 ----------------------------------------------------------------------------------
@@ -445,11 +460,8 @@ def find_gen3_tables(rom):
 
 
 def gen3(name, rom):
-    table, indices, pal_table = find_gen3_tables(rom)
-    palettes = []
-    for k in range(6):
-        ptr = struct.unpack_from("<I", rom, pal_table + 8 * k)[0] - 0x08000000
-        palettes.append([(0, 0, 0, 0)] + [bgr555(struct.unpack_from("<H", rom, ptr + 2 * c)[0]) for c in range(1, 16)])
+    tables = find_gen3_tables(rom)
+    palettes = gen3_palettes(rom, tables[2])
     species = json.loads((games.DATA / "gen3" / "species.json").read_text(encoding="utf-8"))
     out = {}
     for sid in range(1, 440):
@@ -458,14 +470,32 @@ def gen3(name, rom):
         dex = species[sid].get("national_dex_number")
         if not dex or dex > 386 or dex in out:
             continue
-        ptr = struct.unpack_from("<I", rom, table + 4 * sid)[0] - 0x08000000
-        if not 0 <= ptr < len(rom) - 0x200:
-            continue
-        rows = [np.hstack([tile_4bpp(rom[ptr + 32 * (4 * r + c):ptr + 32 * (4 * r + c) + 32]) for c in range(4)])
-                for r in range(8)]
-        pal = palettes[rom[indices + sid] % 6]
-        out[dex] = (to_image(np.vstack(rows[:4]), pal), to_image(np.vstack(rows[4:]), pal))
+        icon = gen3_icon(rom, tables, palettes, sid)
+        if icon:
+            out[dex] = icon
     return out
+
+
+def gen3_palettes(rom, pal_table):
+    """The 6 icon palettes (colour 0 transparent)."""
+    palettes = []
+    for k in range(6):
+        ptr = struct.unpack_from("<I", rom, pal_table + 8 * k)[0] - 0x08000000
+        palettes.append([(0, 0, 0, 0)] + [bgr555(struct.unpack_from("<H", rom, ptr + 2 * c)[0]) for c in range(1, 16)])
+    return palettes
+
+
+def gen3_icon(rom, tables, palettes, sid):
+    """(first, second) of internal species `sid`'s icon (`tables`: find_gen3_tables); None when its pointer is not
+    in the ROM."""
+    table, indices, _ = tables
+    ptr = struct.unpack_from("<I", rom, table + 4 * sid)[0] - 0x08000000
+    if not 0 <= ptr < len(rom) - 0x200:
+        return None
+    rows = [np.hstack([tile_4bpp(rom[ptr + 32 * (4 * r + c):ptr + 32 * (4 * r + c) + 32]) for c in range(4)])
+            for r in range(8)]
+    pal = palettes[rom[indices + sid] % 6]
+    return to_image(np.vstack(rows[:4]), pal), to_image(np.vstack(rows[4:]), pal)
 
 
 # --- Gen 4, Gen 5 (DS) ----------------------------------------------------------------------
@@ -508,33 +538,146 @@ def unpack_arm9(data):
 
 
 def ds(name, gen):
-    rom = rom4.Rom(games.rom_path(name))
-    files = next((f for f in (rom4.narc(rom.file(p) or b"") for p in DS_ARCHIVES[gen]) if f), [])
-    first = next((k for k, f in enumerate(files) if f[:4] == b"RGCN"), None)
-    if first is None or files[0][:4] != b"RLCN":
+    archive = ds_archive(name, gen)
+    if archive is None:
         return {}  # (a DS game with no such archive: Mystery Dungeon)
+    out = {}
+    for dex in range(1, DS_LAST[gen] + 1):
+        icon = ds_icon(archive, gen, dex)
+        if icon:
+            out[dex] = icon
+    return out
+
+
+def ds_archive(name, gen):
+    """(pictures, palettes, palette bytes) of a DS game's icon archive: its files from the first picture (species 0)
+    on, its palettes, the arm9 table from species 0; None when the ROM has no such archive."""
+    rom = rom4.Rom(games.rom_path(name))
+    try:
+        files = next((f for f in (rom4.narc(rom.file(p) or b"") for p in DS_ARCHIVES[gen]) if f), [])
+        first = next((k for k, f in enumerate(files) if f[:4] == b"RGCN"), None)
+        if first is None or files[0][:4] != b"RLCN":
+            return None
+        at, _, _, size = struct.unpack("<4I", rom.read(0x20, 16))
+        arm9 = unpack_arm9(rom.read(at, size))
+    finally:
+        rom.f.close()
     raw = files[0][0x28:]
     palettes = [[(0, 0, 0, 0)] + [bgr555(struct.unpack_from("<H", raw, 32 * p + 2 * c)[0]) for c in range(1, 16)]
                 for p in range(len(raw) // 32)]
-    at, _, _, size = struct.unpack("<4I", rom.read(0x20, 16))
-    arm9 = unpack_arm9(rom.read(at, size))
     twice = 0x11 if gen == 5 else 1
     table = arm9.find(bytes(v * twice for v in DS_FIRST))
     if table < 0:
         raise ValueError("icon palette table not found")
-    out = {}
-    for dex in range(1, DS_LAST[gen] + 1):
-        k = first + dex * (2 if gen == 5 else 1)
-        f = files[k] if k < len(files) else b""
-        pal = arm9[table + dex] & 15
-        if f[:4] != b"RGCN" or len(f) < 0x30 + 0x200 or pal >= len(palettes):
-            continue
-        both = len(f) >= 0x30 + 0x400
-        rows = [np.hstack([tile_4bpp(f[0x30 + 32 * (4 * r + c):0x30 + 32 * (4 * r + c) + 32]) for c in range(4)])
-                for r in range(8 if both else 4)]
-        one = to_image(np.vstack(rows[:4]), palettes[pal])
-        out[dex] = (one, to_image(np.vstack(rows[4:]), palettes[pal]) if both else one)
-    return out
+    return files[first:], palettes, arm9[table:table + 0x400]
+
+
+def ds_icon(archive, gen, index, pal_at=None):
+    """(first, second) of picture `index` of the archive (ds_archive; a species' national number, the forms after
+    them: Gen 5 keeps two pictures an index, the female's second) in the palette of table byte `pal_at` (`index`
+    unless given); None when there is none."""
+    pics, palettes, pal_bytes = archive
+    k = index * (2 if gen == 5 else 1)
+    f = pics[k] if k < len(pics) else b""
+    pal_at = index if pal_at is None else pal_at
+    pal = pal_bytes[pal_at] & 15 if pal_at < len(pal_bytes) else len(palettes)
+    if f[:4] != b"RGCN" or len(f) < 0x30 + 0x200 or pal >= len(palettes):
+        return None
+    both = len(f) >= 0x30 + 0x400
+    rows = [np.hstack([tile_4bpp(f[0x30 + 32 * (4 * r + c):0x30 + 32 * (4 * r + c) + 32]) for c in range(4)])
+            for r in range(8 if both else 4)]
+    one = to_image(np.vstack(rows[:4]), palettes[pal])
+    return one, to_image(np.vstack(rows[4:]), palettes[pal]) if both else one
+
+
+# --- Forms -----------------------------------------------------------------------------------
+# The DS icon archives keep the forms after the species and the eggs: national number -> (index of form 1, forms
+# with form 0); form n is index + n - 1. Checked on contact sheets of the archives (Gen 4: 494 egg, 495 Manaphy egg,
+# 499 Unown A again; Gen 5: 650 egg, 651 Manaphy egg). No other form has its own icon (Pichu, Arceus, Spinda...).
+G4_FORMS = {386: (496, 4), 201: (500, 28), 412: (527, 3), 413: (529, 3), 422: (531, 2), 423: (532, 2),
+            487: (533, 2), 492: (534, 2), 479: (535, 6), 351: (540, 4), 421: (543, 2)}
+G4_FORMS_LAST = {"ADA": 532, "APA": 532, "CPU": 539}   # (header: D/P stop after Gastrodon, Platinum after Rotom;
+# HG/SS go on with Castform and Cherrim)
+G5_FORMS = {201: (652, 28), 351: (679, 4), 386: (682, 4), 412: (685, 3), 413: (687, 3), 421: (689, 2), 422: (690, 2),
+            423: (691, 2), 479: (692, 6), 487: (697, 2), 492: (698, 2), 550: (699, 2), 555: (700, 2), 585: (701, 4),
+            586: (704, 4), 648: (707, 2), 649: (708, 5)}
+# Black 2 / White 2: 33 "?" pictures before the eggs move every form 33 further, then the new forms; their palette
+# table has two more entries before the eggs (byte at index + 2)
+G5_FORMS_B2W2 = {**{dex: (k + 33, n) for dex, (k, n) in G5_FORMS.items() if dex not in (648, 649)},
+                 641: (740, 2), 642: (741, 2), 645: (742, 2), 646: (743, 3), 647: (745, 2), 648: (746, 2), 649: (747, 5)}
+
+
+def form_pics(name, gen, rom=None):
+    """({(dex, form): (first, second)}, the same for the shiny ones) of the forms other than 0 (Gen 2: Unown A too,
+    its front pic like the other letters' while <dex>.png is the party icon) (`rom`: the GB / GBA
+    ROM's bytes, read when not given). Shiny: Gen 2 the Unown front pics' shiny pair; Gen 3-5 the FORMS_SHINY species'
+    icons recoloured like the species' (shiny_pics)."""
+    if gen in (2, 3) and rom is None:
+        rom = games.rom_path(name).read_bytes()
+    pics, shiny = {}, {}
+    if gen == 2:
+        unown = gb_offset(name, "UnownPicPointers")
+        for form in range(26):   # (letters A..Z, 6 bytes each)
+            try:
+                pics[201, form] = gen2_front(name, rom, unown + 6 * form, 201)
+                shiny[201, form] = gen2_front(name, rom, unown + 6 * form, 201, shiny=True)
+            except (ValueError, IndexError):
+                continue
+        return pics, shiny
+    if gen == 3:
+        tables = find_gen3_tables(rom)
+        palettes = gen3_palettes(rom, tables[2])
+        for form in range(1, 28):   # (Unown B..Z ! ?: internal species 413..439)
+            icon = gen3_icon(rom, tables, palettes, 412 + form)
+            if icon:
+                pics[201, form] = icon
+    elif gen in (4, 5):
+        archive = ds_archive(name, gen)
+        head = games.GAMES[name]["header"][:3]
+        b2w2 = gen == 5 and head in ("IRE", "IRD")
+        table = G4_FORMS if gen == 4 else G5_FORMS_B2W2 if b2w2 else G5_FORMS
+        last = G4_FORMS_LAST.get(head) if gen == 4 else None
+        for dex, (k, n) in table.items() if archive else ():
+            for form in range(1, n):
+                index = k + form - 1
+                icon = ds_icon(archive, gen, index, index + 2 if b2w2 else index) if not last or index <= last else None
+                if icon:
+                    pics[dex, form] = icon
+    if any(dex in FORMS_SHINY for dex, _ in pics):
+        pals, use = shiny_palettes(name, gen) or ({}, {})
+        for (dex, form), frames in pics.items():
+            if dex in FORMS_SHINY and dex in pals:
+                shiny[dex, form] = tuple(recolour(img, *pals[dex], use.get(dex)) for img in frames)
+    return pics, shiny
+
+
+def forms(name, gen, rom=None):
+    """Write the forms' pictures of a game (FORMS/<dex>-<form>.png, the second frame <dex>-<form>b.png, the shiny ones
+    <dex>-<form>s.png / sb.png when form_pics gives them; form 0: copies of the species' own files), then the
+    FORMS_DONE file, also when there are none (a ROM not understood: the window shows the species' picture). Never
+    raises. Returns how many forms other than 0 were written."""
+    folder = ICONS / name
+    try:
+        pics, shiny = form_pics(name, gen, rom)
+    except Exception:  # noqa: BLE001  (no form pictures)
+        pics, shiny = {}, {}
+    try:
+        out = folder / FORMS
+        if pics:
+            out.mkdir(parents=True, exist_ok=True)
+        for suffix, got in (("", pics), (SHINY_SUFFIX, shiny)):
+            for (dex, form), (img, second) in got.items():
+                img.save(out / f"{dex}-{form}{suffix}.png")
+                second.save(out / f"{dex}-{form}{suffix}b.png")
+        for dex in sorted({dex for dex, _ in pics} - {dex for dex, form in pics if form == 0}):
+            for suffix in ("", "b", SHINY_SUFFIX, SHINY_SUFFIX + "b"):
+                p = folder / f"{dex}{suffix}.png"
+                if p.exists():
+                    shutil.copyfile(p, out / f"{dex}-0{suffix}.png")
+        (folder / FORMS_DONE).write_text("", encoding="utf-8")
+    except OSError:
+        return 0
+    return len(pics)
 
 
 # --- Gen 4 message box frames (the options' FRAME / FENETRE, TYPE 1 to 20) -----------------------------------
@@ -593,6 +736,17 @@ def shiny_pics(name, gen, rom=None, pics=None):
     these games have no shiny icon), the palettes from that generation's module (`palettes(name)`)."""
     if gen == 2:
         return gen2_fronts(name, rom, shiny=True)
+    got = shiny_palettes(name, gen)
+    if got is None:
+        return None
+    pals, use = got
+    return {dex: tuple(recolour(img, *pals[dex], use.get(dex)) for img in frames) for dex, frames in (pics or {}).items()
+            if dex in pals}
+
+
+def shiny_palettes(name, gen):
+    """({dex: (normal, shiny)} battle palettes, {dex: colour use} or {}) from Gen 3-5's module (recolour's arguments);
+    None when this generation has no module here."""
     if gen not in SHINY_MODULES:
         return None
     import importlib
@@ -600,10 +754,7 @@ def shiny_pics(name, gen, rom=None, pics=None):
         module = importlib.import_module(SHINY_MODULES[gen])
     except ImportError:
         return None
-    pals = module.palettes(name)
-    use = module.colour_use(name) if hasattr(module, "colour_use") else {}
-    return {dex: tuple(recolour(img, *pals[dex], use.get(dex)) for img in frames) for dex, frames in (pics or {}).items()
-            if dex in pals}
+    return module.palettes(name), module.colour_use(name) if hasattr(module, "colour_use") else {}
 
 
 RECOLOUR_DETAIL = 0.02   # a battle colour covering less than this share of the front pic: a detail (recolour's `use`)
@@ -632,13 +783,15 @@ def recolour(img, normal, shiny, use=None):
 def build(name, force=False):
     """Write the icons of a game (once: the `frames2` file says both frames are there; a folder from before the
     second frames is written again; Gen 1 / Gen 2: the `fronts` file says they are the front pics, a folder of the
-    older party icons is written again; Gen 2-5: the `shiny` file says the shiny pictures are there). Returns how
-    many there are."""
+    older party icons is written again; Gen 2-5: the `shiny` file says the shiny pictures are there, the `formpics`
+    file the forms' pictures: `forms`, written alone into a folder from before them). Returns how many there are."""
     folder = ICONS / name
     gen = games.GAMES[name]["gen"]
     done = ((folder / "frames2").exists() and (gen > 2 or (folder / "fronts").exists())
             and (gen == 1 or (folder / SHINY_DONE).exists()))
     if done and not force:
+        if gen > 1 and not (folder / FORMS_DONE).exists():
+            forms(name, gen)
         return len([p for p in folder.glob("*.png") if not p.stem.endswith(("b", SHINY_SUFFIX))])
     nds = games.GAMES[name]["platform"] == "nds"
     if games.GAMES[name].get("blind") or nds and gen not in DS_ARCHIVES:
@@ -670,6 +823,8 @@ def build(name, force=False):
         (folder / "fronts").write_text("", encoding="utf-8")
     if shiny is not None:   # (a generation whose module was missing is written again once it is there)
         (folder / SHINY_DONE).write_text("", encoding="utf-8")
+    if gen > 1:
+        forms(name, gen, rom)
     return len(pics)
 
 

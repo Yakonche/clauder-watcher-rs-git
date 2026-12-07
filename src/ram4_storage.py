@@ -166,7 +166,7 @@ class Gen4Storage:
         name, types = self.species_of(m["species"])
         out = {"slot": slot, "species": name, "dex": m["species"],
                "level": level, "nick": m["nick"], "uid": f"{m['pid']:08x}",
-               "gender": m["gender"], "shiny": m["shiny"],
+               "gender": m["gender"], "shiny": m["shiny"], "form": m["form"],
                "item": self.name_of("items", m["item"], "") if m["item"] else "", "egg": m["egg"]}
         out.update(box_card(self, m, 4, level, group, types, self.move_and_pp))
         return out

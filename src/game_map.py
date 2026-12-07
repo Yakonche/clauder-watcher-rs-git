@@ -575,6 +575,15 @@ class MapMixin:
                 if not self.r.stepping():
                     break
                 self.tick(2)
+        if res.startswith("walked") and self.gen in (1, 2):
+            # (the last step can bring the message: the Repel's 200th step; its box opens a few frames after the step)
+            done = int(res.split()[1])
+            for _ in range(6):
+                if self.r.in_battle():
+                    return f"battle started after {done} steps"
+                if (said := self.field_message12()) is not None:
+                    return self.dialogue12(done, said)
+                self.tick(2)
         if res.startswith("walked") and self.gen == 3:
             # a step onto a door ends before the door opens: the map changes a moment later (else the next
             # command found itself in another map)
@@ -764,6 +773,8 @@ class MapMixin:
                 return f"battle started after {done} steps"
             if self.gen == 3 and self.waiting_text():
                 return f"interrupted by a dialogue after {done} steps"
+            if self.gen in (1, 2) and (said := self.field_message12()) is not None:
+                return self.dialogue12(done, said)
             before = self.r.position()
             self.step_press(d, before)
             for _ in range(10):  # wait for movement to settle
@@ -777,6 +788,8 @@ class MapMixin:
                 after = self.step_again(d, before)
                 if after == before and self.r.in_battle():
                     return f"battle started after {done} steps"
+                if after == before and self.gen in (1, 2) and (said := self.field_message12()) is not None:
+                    return self.dialogue12(done, said)
                 if after == before:
                     return f"blocked after {done}/{len(steps)} steps going {d}"
             done += 1
@@ -790,6 +803,11 @@ class MapMixin:
                     return f"battle started after {done - (self.r.position()[1:] == before[1:])} steps"
                 return f"map changed after {done} steps"
         return f"walked {done} steps"
+
+    @staticmethod
+    def dialogue12(done, said):
+        """walk, Gen 1/2: the message that opened over the field, quoted (the agent greps walk's output)."""
+        return f"interrupted by a dialogue after {done} steps" + (f" | lu : {said} (./g text)" if said else "")
 
     def waterfall_foot(self):
         """walk_steps, surfing: on a waterfall the current pushes the player south tile after tile: until its foot."""

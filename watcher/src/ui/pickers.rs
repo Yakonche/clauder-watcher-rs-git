@@ -39,7 +39,10 @@ impl App {
     pub(super) fn picker_rows(&self, p: Pick) -> Vec<(String, String, String)> {
         match p {
             Pick::Model => self.model_rows(),
-            Pick::Effort => EFFORTS.iter().map(|e| (e.to_string(), e.to_string(), effort_note(e).to_string())).collect(),
+            Pick::Effort => std::iter::once(AUTO)
+                .chain(EFFORTS)
+                .map(|e| (e.to_string(), e.to_string(), effort_note(e).to_string()))
+                .collect(),
             Pick::Look => LOOKS.iter().map(|(v, l, n, le, ne)| (v.to_string(), tr(l, le).to_string(), tr(n, ne).to_string())).collect(),
             Pick::Palette => self.dash.lock().unwrap().game["palettes"]
                 .as_array()
@@ -74,7 +77,7 @@ impl App {
         };
         // by family (fable, opus, sonnet, haiku): first its alias (always the newest), then the account's
         // versions of it, newest first (the list's own order); then any model of another family
-        let mut rows: Vec<(String, String, String)> = Vec::new();
+        let mut rows: Vec<(String, String, String)> = vec![(AUTO.to_string(), "auto".to_string(), auto_note())];
         let family = |id: &str| MODELS.iter().position(|f| id.contains(f) || (*f == "fable" && id.contains("mythos"))).unwrap_or(MODELS.len());
         for (k, a) in MODELS.iter().enumerate() {
             let fam = family_note(a);
@@ -338,9 +341,19 @@ impl App {
     }
 }
 
+/// The "auto" model row's note (the levels: worker::LEVELS).
+fn auto_note() -> String {
+    tr(
+        "conseillé · selon la difficulté prévue : sonnet en routine, sinon opus",
+        "recommended · from the expected difficulty: sonnet for routine, else opus",
+    )
+    .to_string()
+}
+
 /// The effort menu's note for effort `e`.
 fn effort_note(e: &str) -> &'static str {
     match e {
+        "auto" => tr("conseillé · choisi à chaque étape selon sa difficulté (voir le modèle auto)", "recommended · picked each step from its difficulty (see the auto model)"),
         "low" => tr("réfléchit peu : rapide et économe", "thinks little: fast and thrifty"),
         "medium" => tr("équilibré", "balanced"),
         "high" => tr("réfléchit plus : plus lent, plus de quota", "thinks more: slower, more quota"),

@@ -28,6 +28,9 @@ autre forme est refusée par les permissions, et un refus ne se contourne pas, i
 Un `$` n'importe où dans la commande la fait refuser aussi, même entre guillemets ou dans un motif de `grep` : si tu
 filtres la sortie, vise la ligne de l'argent par `badges=`, jamais par `$`.
 Les motifs de `grep` restent simples (des mots et `|`, comme `grep -E "objets|D ="`) : des accolades (`.{{0,80}}`), un `<` ou `>` ou un guillemet échappé (`\"`) dans le motif font refuser la commande entière (message rouge) ; pour couper une ligne longue, `cut -c1-80`.
+Pas de boucle shell (`for`, `while`, `do … done`) ni de variable : refusées aussi, à chaque étape (ta conversation repart
+de zéro, ce n'est pas une nouvelle règle). Pour répéter, écris les commandes à la suite dans un seul appel :
+`./g goto 9 51; ./g goto 4 0; ./g goto 8 33; ./g goto 9 51; ./g goto 4 0` (autant de fois que voulu).
 
 Chaque commande renvoie un état texte lu dans la RAM :
 première ligne = carte (id) x y orientation | argent badges dex battle (0 aucun, 1 sauvage, 2 dresseur) ;

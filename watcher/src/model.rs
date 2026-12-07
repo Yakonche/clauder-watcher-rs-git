@@ -492,8 +492,16 @@ impl Settings {
             v = json!({});
         }
         let o = v.as_object_mut().unwrap();
-        o.entry("model").or_insert(json!("opus"));
-        o.entry("effort").or_insert(json!("medium"));
+        o.entry("model").or_insert(json!("auto"));
+        o.entry("effort").or_insert(json!("auto"));
+        // 1.2.7: "auto" model and effort became the default; once, a setting left at the old default takes it
+        if !o.contains_key("auto_tune") {
+            if o.get("model").and_then(|m| m.as_str()) == Some("opus") && o.get("effort").and_then(|e| e.as_str()) == Some("medium") {
+                o.insert("model".into(), json!("auto"));
+                o.insert("effort".into(), json!("auto"));
+            }
+            o.insert("auto_tune".into(), json!(true));
+        }
         o.entry("auto").or_insert(json!(false));
         // speed of Claude's commands, 1..5 (1 = real speed all the time); the old on/off "turbo" meant x3
         if !o.contains_key("speed") {

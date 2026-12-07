@@ -4,6 +4,7 @@ import time
 
 import balls
 import boxes
+import forms
 import games
 import icons
 import item_icons
@@ -146,6 +147,12 @@ class PeekMixin:
         out["pockets"] = self.pockets(out.get("bag") or [])
         out["pokedex"] = pokedex.peek(self)   # (the window's Pokédex tab; never raises)
         out["boxes"] = boxes.peek(self)   # (the window's Boîte tab: a summary, the boxes in a file; never raises)
+        if out["pokedex"] and out["pokedex"].get("owned"):   # (the shiny ones the player has: the tab's mark)
+            party = {m.get("dex") for m in out.get("party") or [] if m.get("shiny") and not m.get("egg")}
+            out["pokedex"]["shiny"] = pokedex.shiny_mask(out["pokedex"], party | boxes.shiny_dex(self))
+            got = forms.peek(self, out.get("party"), boxes.form_rows(self))   # (each species' forms; never raises)
+            if got is not None:
+                out["pokedex"]["forms"] = got
         # the game's own options (the window's Réglages tab): the readers that know them; None when not readable
         try:
             out["options"] = self.r.options() if hasattr(self.r, "options") else None

@@ -45,6 +45,19 @@ impl App {
                 d.add("★", "fin de la relecture", "user");
                 d.stream("The credits are rolling on the Hall of Fame, and my team", "think");
             }
+            if std::env::var("CLAUDE_POKEMON_SNAPSHOT_OPEN").as_deref() == Ok("agent-run") {
+                // test: an auto step running (the context gauge, the settings row's next level)
+                d.add("►", "opus · effort medium · auto : normale · étape auto", "green");
+                d.run = Some(crate::model::Run {
+                    model: "opus".into(),
+                    effort: "medium".into(),
+                    order: "auto".into(),
+                    t0: Some(std::time::Instant::now()),
+                    ctx: 65_200,
+                    ctx_max: 65_200,
+                    ..Default::default()
+                });
+            }
             drop(d);
             if let Ok(order) = std::env::var("CLAUDE_POKEMON_SNAPSHOT_SEND") {
                 self.worker.command(&order); // test: an order typed in the box (its step really runs)

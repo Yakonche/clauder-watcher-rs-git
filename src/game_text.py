@@ -120,17 +120,33 @@ class TextMixin:
     def new_box_lines12(self):
         """Gen 1/2: the lines of the message box (rows 14 and 16) not read yet, from what the box showed at the last
         read (`box_rows`, one read per A press)."""
-        rows, t = self.r.screen_text(), self.r.tiles()
-        # the message box: text on rows 14 and 16, between the borders (full charset: "'s" is one tile)
+        cur = self.box_lines12()
+        prev, self.box_rows = getattr(self, "box_rows", None), cur
+        return new_box_lines(prev, cur)
+
+    def box_lines12(self, rows=None):
+        """Gen 1/2: the message box's two lines (rows 14 and 16, between the borders; full charset: "'s" is one
+        tile), None when no box starts on row 12."""
+        rows, t = rows or self.r.screen_text(), self.r.tiles()
         if not rows[12].startswith("┌"):
-            cur = None
-        elif self.r.jp:  # one char per tile, ゛/゜ taken from the row above
+            return None
+        if self.r.jp:  # one char per tile, ゛/゜ taken from the row above
             cur = [rows[r][1:19] for r in (14, 16)]
         else:
             cur = ["".join(self.r.chars.get(t[r * 20 + c], "·") for c in range(1, 19)) for r in (14, 16)]
-        cur = cur and [ln.replace("·", " ").strip(" ▼") for ln in cur]
-        prev, self.box_rows = getattr(self, "box_rows", None), cur
-        return new_box_lines(prev, cur)
+        return [ln.replace("·", " ").strip(" ▼") for ln in cur]
+
+    def field_message12(self):
+        """Gen 1/2, walking: a message box open over the field (the Repel wore off, a trainer saw the player, a phone
+        call, a poisoned Pokémon fainted): its text once printed ("" when it shows none), None without a box. walk
+        pressed on into it, and every goto after it waited its whole time out (~17 s) to say "stopped at": an agent's
+        chain of goto / walk looked hung (seen 2026-12-05 in Crystal, "Effet du REPOUSSE terminé.")."""
+        rows = self.r.screen_text()
+        if not (rows[12].startswith("┌") and rows[17].startswith("└")):
+            return None
+        self.settle()
+        lines = self.box_lines12() or []
+        return quote_lines([ln for ln in lines if sum(ch.isalnum() for ch in ln) >= 2])
 
     def advance_text12(self, n):
         """Press A through dialogue up to n times; stop at menus (cursor ▶) or when the box closes."""

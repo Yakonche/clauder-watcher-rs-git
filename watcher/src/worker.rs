@@ -20,6 +20,28 @@ use std::time::{Duration, Instant};
 /// model aliases (always the newest of the family): the F4 menu when the account's list cannot be read
 pub const MODELS: [&str; 4] = ["fable", "opus", "sonnet", "haiku"];
 pub const EFFORTS: [&str; 5] = ["low", "medium", "high", "xhigh", "max"];
+/// The "auto" model / effort (the default since 1.2.7): each step's from its difficulty level (`LEVELS`), as the
+/// agent judged it in the last line of the step before (`LEVEL_ASK`, `LEVEL_LINE`), one level up after a failed
+/// step, at least "normale" for an owner's order. Never Fable (its price) nor Haiku (plays less well).
+pub const AUTO: &str = "auto";
+/// difficulty levels: (name, English name, model, effort)
+pub const LEVELS: [(&str, &str, &str, &str); 4] = [
+    ("routine", "routine", "sonnet", "medium"),
+    ("normale", "normal", "opus", "medium"),
+    ("difficile", "hard", "opus", "high"),
+    ("bloqué", "stuck", "opus", "xhigh"),
+];
+/// the level of a game with none recorded yet, and the least for an owner's order
+const LEVEL_DEFAULT: usize = 1;
+/// asked at the end of a step's first message while the model or the effort is "auto"
+const LEVEL_ASK: &str = "\n\nDERNIÈRE LIGNE de ton message final, obligatoire : `Niveau prochaine étape : routine`, \
+`normale`, `difficile` ou `bloqué` (un seul mot). routine = trajets connus, boucles de recherche, achats, soins, combats \
+faciles ; normale = progression ordinaire ; difficile = énigme, labyrinthe, chemin pas encore trouvé, combat important \
+(champion, légendaire, Ligue, rival fort) ; bloqué = tu as déjà échoué plusieurs fois sur la même chose. Le modèle et \
+l'effort de réflexion de la prochaine étape en dépendent.";
+/// the built-in tools the agent gets (`--tools`): the others (Task with the PC's agent list, Artifact, Cron,
+/// Workflow, PowerShell, Monitor, SendMessage...) were ~36 000 tokens of every call's ~43 600, never used
+const AGENT_TOOLS: &str = "Bash,Read,Edit";
 /// speeds of Claude's commands (F9 menu); idle, the game always runs at x1
 pub const SPEEDS: [i64; 5] = [1, 2, 3, 4, 5];
 const AUTO_PAUSE: Duration = Duration::from_secs(5);
@@ -228,6 +250,9 @@ impl Worker {
 
     /// "Fable 5.1" for claude-fable-5-1 (from the account's list), "fable (dernier)" / "fable (latest)" for an alias.
     pub fn model_label(&self, id: &str) -> String {
+        if id == AUTO {
+            return "auto".to_string();
+        }
         if MODELS.contains(&id) {
             return trf!("{id} (dernier)", "{id} (latest)");
         }
@@ -271,12 +296,10 @@ impl Worker {
             if me.retunes.load(Ordering::SeqCst) != n {
                 return;
             }
-            let (model, effort) = {
-                let st = me.st.lock().unwrap();
-                (st.str("model"), st.str("effort"))
-            };
+            let Some(run) = me.dash.lock().unwrap().run.clone() else { return };
+            let (model, effort, _) = me.tuned(&sys::current_game(), run.order == "auto");
             // (back to the running step's own settings: nothing to do)
-            if !me.dash.lock().unwrap().run.as_ref().is_some_and(|r| r.model != model || r.effort != effort) {
+            if run.model == model && run.effort == effort {
                 return;
             }
             let Some(session) = me.session.lock().unwrap().clone() else { return };
@@ -1002,8 +1025,8 @@ impl Worker {
             ["/ordres"] | ["/orders"] => self.list_orders(),
             ["/oublie", which] | ["/forget", which] => self.forget_order(which),
             ["/now", ..] => self.order_now(text[4..].trim()),
-            ["/model", m] if MODELS.contains(m) || m.starts_with("claude-") => self.set_model(m),
-            ["/effort", e] if EFFORTS.contains(e) => self.set_effort(e),
+            ["/model", m] if *m == AUTO || MODELS.contains(m) || m.starts_with("claude-") => self.set_model(m),
+            ["/effort", e] if *e == AUTO || EFFORTS.contains(e) => self.set_effort(e),
             [w, ..] if w.starts_with('/') => self.add(
                 "?",
                 tr(
@@ -1132,10 +1155,7 @@ impl Worker {
     /// `cont`: the step goes on after a change of model or effort (`resume` is its conversation, `order` the
     /// owner's order it was doing, empty for an auto step).
     fn run_step(&self, order: &str, auto: bool, resume: Option<String>, cont: bool) {
-        let (model, effort) = {
-            let st = self.st.lock().unwrap();
-            (st.str("model"), st.str("effort"))
-        };
+        let (model, effort, level) = self.tuned(&sys::current_game(), auto);
         if self.pad_locked.swap(false, Ordering::SeqCst) {
             // the emulator gives the game back to the agent (the owner's buttons are let go)
             let _ = sys::send(&json!({"op": "pad", "release": true}), Duration::from_secs(10));
@@ -1169,6 +1189,8 @@ impl Worker {
         // a new conversation knows nothing of the orders given before (to another step, maybe another model): they
         // are said again in its first message, where they weigh more than at the end of the instructions
         let prompt = if resume.is_none() { format!("{prompt}{}", orders_reminder(&game, order)) } else { prompt };
+        // (auto model / effort: the agent rates the next step; a continued conversation was asked already)
+        let prompt = if level.is_some() && !cont { format!("{prompt}{LEVEL_ASK}") } else { prompt };
         // memoire.md is imported into every call of the step (its CLAUDE.md's @memoire.md): past the limit, the
         // step starts by condensing it (Emerald's had grown to 235 000 characters, a third of each call)
         let memory = std::fs::read_to_string(dir.join("memoire.md")).map(|t| t.chars().count()).unwrap_or(0);
@@ -1201,6 +1223,7 @@ impl Worker {
         *self.session.lock().unwrap() = Some(session.clone());
         let mut cmd = Command::new(sys::claude_exe());
         cmd.args(["-p", &prompt, "--model", &model, "--effort", &effort])
+            .args(["--tools", AGENT_TOOLS])
             .args(["--output-format", "stream-json", "--verbose", "--include-partial-messages"])
             // Opus thinking is streamed empty unless asked for: summaries are the feed's "~" lines
             .args(["--thinking-display", "summarized"])
@@ -1241,9 +1264,11 @@ impl Worker {
             } else {
                 tr("ordre", "order")
             };
-            d.add("►", &format!("{model} · effort {effort} · {kind}"), "green");
+            let why = level.map(|l| trf!(" · auto : {}", " · auto: {}", level_name(l))).unwrap_or_default();
+            d.add("►", &format!("{model} · effort {effort}{why} · {kind}"), "green");
         }
-        sys::log(&format!("step start model={model} effort={effort} auto={auto} order={:?}", &order.chars().take(200).collect::<String>()));
+        let lv = level.map(|l| LEVELS[l].0).unwrap_or("-");
+        sys::log(&format!("step start model={model} effort={effort} level={lv} auto={auto} order={:?}", &order.chars().take(200).collect::<String>()));
         let t0 = Instant::now();
         self.stopped.store(false, Ordering::SeqCst);
         let mut child = match cmd.spawn() {
@@ -1287,6 +1312,12 @@ impl Worker {
             .unwrap_or_else(|| err.chars().rev().take(300).collect::<Vec<_>>().into_iter().rev().collect());
         let cost = fin["total_cost_usd"].as_f64().unwrap_or(0.0);
         let ok = code == 0 && !fin["is_error"].as_bool().unwrap_or(false);
+        // the agent's rating of the next step (asked while auto): out of the summary, kept for the game
+        let (result, rated) = take_level(&result);
+        // the model's context window, for the panel's gauge (Claude Code's result: modelUsage.<id>.contextWindow)
+        if let Some(w) = fin["modelUsage"].as_object().and_then(|m| m.values().filter_map(|u| u["contextWindow"].as_u64()).max()) {
+            self.st.lock().unwrap().0["ctx_window"][&model] = json!(w);
+        }
         sys::log(&format!("step end code={code} {secs:.0}s cost={cost} result={:?}", result.chars().take(300).collect::<String>()));
         let run = self.dash.lock().unwrap().run.clone().unwrap_or_default();
         {
@@ -1340,6 +1371,7 @@ impl Worker {
             );
         }
         self.count_auto_failure(auto, run.g_ok > 0, limited || retuned);
+        self.rate_next(&game, rated, ok || limited || retuned || self.stopped.load(Ordering::SeqCst));
         if resume.is_some() && !ok && secs < 15.0 && !self.stopped.load(Ordering::SeqCst) {
             // the interrupted conversation could not be resumed: the order runs in a fresh step instead
             if order.is_empty() {
@@ -1378,6 +1410,44 @@ impl Worker {
     /// adds one, and AUTO_FAIL_LIMIT of them in a row stop auto mode (said in the feed). `skip`: a step cut by the
     /// usage limit or by a change of model or effort, which says nothing about the game (a step the owner stopped
     /// neither).
+    /// The (model, effort) a step gets, and its difficulty level when the model or the effort is "auto" (`LEVELS`):
+    /// the game's recorded level, at least "normale" for an owner's order (`auto` false).
+    pub fn tuned(&self, game: &str, auto: bool) -> (String, String, Option<usize>) {
+        let st = self.st.lock().unwrap();
+        let (model, effort) = (st.str("model"), st.str("effort"));
+        if model != AUTO && effort != AUTO {
+            return (model, effort, None);
+        }
+        let saved = st.0["level"][game].as_str().and_then(|n| LEVELS.iter().position(|l| l.0 == n)).unwrap_or(LEVEL_DEFAULT);
+        let level = if auto { saved } else { saved.max(LEVEL_DEFAULT) };
+        let (_, _, m, e) = LEVELS[level];
+        let model = if model == AUTO { m.to_string() } else { model };
+        let effort = if effort == AUTO { e.to_string() } else { effort };
+        (model, effort, Some(level))
+    }
+
+    /// After a step: the game's level for the next one: the agent's rating, else one level up after a failed step
+    /// (`fine`: it ended well, or was stopped on purpose / by the usage limit), else unchanged. Said in the feed when it
+    /// changes, while auto.
+    fn rate_next(&self, game: &str, rated: Option<usize>, fine: bool) {
+        let mut st = self.st.lock().unwrap();
+        let auto = st.str("model") == AUTO || st.str("effort") == AUTO;
+        let old = st.0["level"][game].as_str().and_then(|n| LEVELS.iter().position(|l| l.0 == n)).unwrap_or(LEVEL_DEFAULT);
+        let new = match rated {
+            Some(l) => l,
+            None if !fine => (old + 1).min(LEVELS.len() - 1),
+            None => return,
+        };
+        st.0["level"][game] = json!(LEVELS[new].0);
+        st.save();
+        drop(st);
+        if auto && new != old {
+            let (model, effort, _) = self.tuned(game, true);
+            let name = level_name(new);
+            self.add("◘", &trf!("prochaine étape : {name} → {model} · effort {effort}", "next step: {name} → {model} · effort {effort}"), "mag");
+        }
+    }
+
     fn count_auto_failure(&self, auto: bool, played: bool, skip: bool) {
         if skip || self.stopped.load(Ordering::SeqCst) {
             return;
@@ -1560,6 +1630,26 @@ impl Worker {
     }
 }
 
+/// A level's name in the window's language.
+pub fn level_name(l: usize) -> &'static str {
+    tr(LEVELS[l].0, LEVELS[l].1)
+}
+
+/// The agent's last line "Niveau prochaine étape : difficile" taken out of a step's summary: (the summary without
+/// it, the level). Markdown around it, accents and case do not matter; only a line near the end counts.
+pub fn take_level(result: &str) -> (String, Option<usize>) {
+    let re = Regex::new(r"(?im)^[\s*_`>-]*niveau(?: de la)? prochaine [ée]tape[\s*_`]*:[\s*_`]*([a-zéèê]+)[\s*_`.]*$").unwrap();
+    let tail_from = result.char_indices().rev().nth(400).map(|(i, _)| i).unwrap_or(0);
+    let Some(c) = re.captures_iter(result).filter(|c| c.get(0).unwrap().start() >= tail_from).last() else {
+        return (result.to_string(), None);
+    };
+    let word = c[1].to_lowercase().replace(['é', 'è', 'ê'], "e");
+    let level = LEVELS.iter().position(|l| l.0.replace('é', "e") == word || l.1 == word);
+    let m = c.get(0).unwrap();
+    let rest = format!("{}{}", &result[..m.start()], &result[m.end()..]);
+    (rest.trim_end().to_string(), level)
+}
+
 /// The emulator's command for the stylus: down at that pixel, or lifted.
 fn stylus_cmd(at: Option<(i64, i64)>) -> Value {
     match at {
@@ -1627,6 +1717,20 @@ mod tests {
         assert_eq!(map_summary(&[">>     0         1", "    0123456789012"], 0, "en").as_deref(), Some(">> area map: 13 × 0 tiles"));
         // (a message of numbers that is not a map stays as it is)
         assert_eq!(map_summary(&[">> 12 34", "fin"], 0, "fr"), None);
+    }
+
+    #[test]
+    fn the_next_steps_level_is_read_from_the_last_line() {
+        let (rest, l) = take_level("Lugia est capturé.\n\n**Niveau prochaine étape : difficile**");
+        assert_eq!((rest.as_str(), l), ("Lugia est capturé.", Some(2)));
+        assert_eq!(take_level("Rien.\nNiveau prochaine etape: Bloque.").1, Some(3));
+        assert_eq!(take_level("Rien.\n`Niveau de la prochaine étape : routine`").1, Some(0));
+        assert_eq!(take_level("ok\nNiveau prochaine étape : normale").1, Some(1));
+        // (none, an unknown word, or a line far from the end: no level, the text unchanged)
+        assert_eq!(take_level("Pas d'Entei cette étape."), ("Pas d'Entei cette étape.".to_string(), None));
+        assert_eq!(take_level("x\nNiveau prochaine étape : facile").1, None);
+        let far = format!("Niveau prochaine étape : difficile\n{}", "a".repeat(600));
+        assert_eq!(take_level(&far).1, None);
     }
 }
 

@@ -1,5 +1,6 @@
 """Gen 3 reader, the PC's boxes: the storage's Pokémon for the boxes' schema and the Pokémon Storage System's
 box screen."""
+import forms
 import games
 import shiny
 
@@ -44,6 +45,7 @@ class BoxesMixin:
                "level": level, "nick": "" if egg else decode(mon["nickname"]), "uid": f"{personality:08x}",
                "gender": None if egg else gender,
                "shiny": shiny.from_ids(ot, personality),
+               **forms.gen3_form(self.name, sp.get("national_dex_number") or 0, personality),
                "item": self.local(self.items[item]) if 0 < item < len(self.items) else "", "egg": egg}
         out.update(self.box_card(sp, sub, personality, level, exp, rate))
         return out

@@ -226,6 +226,11 @@ def gender_of(b):
     return None if flags & 4 else flags >> 1 & 1
 
 
+def form_of(b):
+    """The form number (forms.py), from block B's fields: bits 3-7 of the byte with the gender."""
+    return b["fateful_gender_form"] >> 3
+
+
 def party_values(raw, pid, gen):
     """A party Pokémon's battle values (ds_layouts.PARTY_POKEMON[gen]'s fields), decrypted with its personality."""
     lay = PARTY_POKEMON[gen]
@@ -251,5 +256,5 @@ def decode(raw):
     v = party_values(raw, pid, 4)
     return {"pid": pid, "species": a["species"], "item": a["held_item"], "exp": a["exp"], "moves": b["moves"],
             "pp": b["pp"], "nick": text4(c["nickname"]), "status": v["status"], "level": v["level"], "hp": v["hp"],
-            "max_hp": v["max_hp"], "gender": gender_of(b), "stats": stats_of(v),
+            "max_hp": v["max_hp"], "gender": gender_of(b), "form": form_of(b), "stats": stats_of(v),
             "pokerus": pokerus.state(block["D"]["pokerus"]), "shiny": shiny.from_ids(a["ot_id"], pid)}

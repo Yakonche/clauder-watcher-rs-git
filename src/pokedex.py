@@ -2,13 +2,23 @@
 
 Per peek (small: peek runs several times a second): the reader's flags (`pokedex()`: caught / seen, bit (national
 number - 1)) as hex, the list the game's own Pokédex shows now and its counts:
-    {"file", "list", "owned", "seen", "owned_n", "seen_n", "size", "owned_all", "seen_all"}
+    {"file", "list", "owned", "seen", "owned_n", "seen_n", "size", "owned_all", "seen_all", "shiny"}
+("shiny": the species of the shiny Pokémon the player has now, in the team or the PC's boxes, as the other flags:
+added by game_peek (`shiny_mask`) once the team and the boxes are read. No game's Pokédex before Gen 5 records a
+shiny one.)
+"forms" (game_peek, forms.peek): {"<national number>": {"seen", "caught", "shiny", "have", "have_shiny": [form
+numbers]}} of the species with forms in the game: what its Pokédex records (seen in the order the game noted
+them where it keeps one; caught: Gen 2 and HG/SS Unown only; shiny: Gen 5's seen shiny) and the forms of the team's
+and boxes' Pokémon now (have, have_shiny); a list only when not empty.
 None when the flags are not readable (title screen, a DS team not found yet); {"none": true} for a game without a
 Pokédex (Mystery Dungeon: its reader has no `pokedex()`).
 
 Once per game, data/icons/<game>/dex/dex.json (`book`): each list's order (national numbers), how its numbers are
 written ("own": first + place in the list, "national"), the species' names in French and English (and Japanese for
-the Japanese Green), the folder of the party icons (<national number>.png, cut by icons.py).
+the Japanese Green), the folder of the party icons (<national number>.png, cut by icons.py), and each species' types
+("types": [None, [type, ...] per national number]: the window's type filter; the DS entries' own, Gen 1 / 2 the
+ROM's base stats, Gen 3 data/gen3), and the species with forms in the game ("forms": {"<national number>":
+[[French, English] per form number]}: forms.names; the window draws data/icons/<game>/forms/<n>-<form>.png).
 
 The lists, as each game's Pokédex has them:
 - Gen 1: the 151 (national numbers). Gen 2: the "New" mode's Johto order of the ROM (NewPokedexOrder), with the
@@ -40,12 +50,13 @@ import json
 
 import numpy as np
 
+import forms
 import games
 import icons
 import lang
 import rom4
 
-VERSION = 4   # (4: "imperial" always given, units.size)
+VERSION = 6   # (4: "imperial" always given, units.size; 5: "types"; 6: "forms")
 NATIONAL = games.NATIONAL_DEX
 _BOOKS = {}   # game -> {"file", "size", "regional", "masks": {list: bit mask}} (the written book, its masks)
 # where each generation's `dex_entries` is
@@ -112,6 +123,34 @@ def _entries(game, size):
         row.pop("own", None)
         out[n] = row
     return out, mine.get("show") or {"seen": [], "caught": ["category", "height", "weight", "types", "text"]}
+
+
+def _types(game, size, entries):
+    """dex.json's "types" (see the module's text); a species not known: None."""
+    gen3 = {}
+    if game.gen == 3:
+        for e in json.loads((games.DATA / "gen3" / "species.json").read_text(encoding="utf-8")):
+            n = e.get("national_dex_number") or 0
+            if 0 < n <= 386 and n not in gen3 and e.get("types"):
+                gen3[n] = [t.upper() for t in e["types"]]
+    out = [None] * (size + 1)
+    for n in range(1, size + 1):
+        e = entries[n] if entries and n < len(entries) else None
+        t = (e or {}).get("types") or gen3.get(n)
+        if not t and game.gen <= 2 and hasattr(game.r, "types_of"):
+            try:
+                t = game.r.types_of(n)
+            except Exception:  # noqa: BLE001  (a species not read: no types, the filter leaves it out)
+                t = None
+        out[n] = [x for x in (t or []) if x != "?"] or None
+    return out
+
+
+def shiny_mask(dex, species):
+    """`peek`'s "shiny" for its result `dex`: the national numbers `species` as the other flags' hex."""
+    nbytes = len(dex.get("owned") or "") // 2
+    mask = sum(1 << (n - 1) for n in species if n and 0 < n <= nbytes * 8)
+    return mask.to_bytes(nbytes, "little").hex()
 
 
 def _regional(game):
@@ -205,7 +244,9 @@ def book(game):
         tmp = path.with_suffix(".tmp")
         entries, show = _entries(game, size)
         tmp.write_text(json.dumps({"v": VERSION, "game": game.name, "icons": folder, "names": _names(game, size),
-                                   "lists": lists, "entries": entries, "show": show}, ensure_ascii=False),
+                                   "lists": lists, "entries": entries, "show": show,
+                                   "types": _types(game, size, entries), "forms": forms.names(game)},
+                                  ensure_ascii=False),
                        encoding="utf-8")
         tmp.replace(path)
     masks = {k: sum(1 << (n - 1) for n in v["order"]) for k, v in lists.items()}
@@ -264,6 +305,9 @@ def text(game, arg=""):
     else:
         lines.append(f"Vus, pas capturés ({len(seen_only)}) : {fmt(seen_only)}")
         lines.append(f"Jamais vus ({len(never)}) : {fmt(never)}")
+    unown = forms.text(game)   # (the Unown letters, where the game records them)
+    if unown:
+        lines.append(unown)
     # (the other list only where the game has two: Gen 1 / 2 have one)
     other = ("national" if key != "national" else "regional") if "national" in data["lists"] else None
     others = [w for w in (other, "pris") if w]

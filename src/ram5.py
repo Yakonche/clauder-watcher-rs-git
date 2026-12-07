@@ -37,7 +37,7 @@ import rom5
 import pokerus
 import shiny
 from ram4 import RAM0, RAM_LEN, MainSeriesDS
-from ds_common import COUNT_AT, gender_of, PARTY_AT, party_values, stats_of, text5, unshuffle
+from ds_common import COUNT_AT, form_of, gender_of, PARTY_AT, party_values, stats_of, text5, unshuffle
 from ds_boxes import GROWTH_AT
 from ds_layouts import (BATTLE_MOVE5, BATTLE_PARTY5, BATTLE_POKEMON5, BATTLE_SETUP5, BOX5, BOX_ARGS5,
                         BOX_ARGS5_POINTED, BOX_NAME, CURSOR5, CURSOR_PLACE, DEX_MAGIC, MAP_OBJECT5, PARTY, PERSONAL,
@@ -60,7 +60,7 @@ def decode(raw):
     v = party_values(raw, pid, 5)
     return {"pid": pid, "species": a["species"], "item": a["held_item"], "exp": a["exp"], "moves": b["moves"],
             "pp": b["pp"], "ot": a["ot_id"], "nick": text5(c["nickname"]), "status": v["status"], "level": v["level"],
-            "hp": v["hp"], "max_hp": v["max_hp"], "gender": gender_of(b), "stats": stats_of(v),
+            "hp": v["hp"], "max_hp": v["max_hp"], "gender": gender_of(b), "form": form_of(b), "stats": stats_of(v),
             "pokerus": pokerus.state(block["D"]["pokerus"]), "shiny": shiny.from_ids(a["ot_id"], pid)}
 
 
@@ -291,7 +291,7 @@ class Gen5Reader(MainSeriesDS):
                         "level": m["level"], "hp": m["hp"], "max_hp": m["max_hp"], "status": ram.status_text((m["status"] & 0x7F | m["status"] >> 4 & 8)),
                         "types": self.types_of(m["species"]),   # (the ROM's base stats: only shown, no fight code reads them)
                         "exp": m["exp"], "exp_level": lo, "exp_next": hi, "stats": m["stats"], "moves": moves,
-                        "gender": m["gender"], "pokerus": m["pokerus"], "shiny": m["shiny"],
+                        "gender": m["gender"], "pokerus": m["pokerus"], "shiny": m["shiny"], "form": m["form"],
                         "item": self.name_of("items", m["item"]) if m["item"] else "", "slot": k, "move_ids": m["moves"]})
         self.last_party, self.blink = [{**m, "moves": [dict(v) for v in m["moves"]]} for m in out], None
         return out
@@ -1395,7 +1395,7 @@ class Gen5Reader(MainSeriesDS):
         full = m
         m = {"slot": s, "species": self.name_of("species", m["species"]).upper(), "dex": m["species"],
              "level": level, "nick": m["nick"], "uid": f"{m['pid']:08x}",
-             "gender": m["gender"], "shiny": m["shiny"],
+             "gender": m["gender"], "shiny": m["shiny"], "form": m["form"],
              "item": self.name_of("items", m["item"]) if m["item"] else "", "egg": m["egg"]}
         m.update(ram4.box_card(self, full, 5, level, group, self.types_of(full["species"]), self.move_and_pp))
         return m
