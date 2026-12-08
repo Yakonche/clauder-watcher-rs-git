@@ -20,8 +20,8 @@ from ram3_base import (TYPES, FACING, ITEM_BALL_GFX, _HOENN_THINGS, THING_GFX, _
                        ACRO_RAILS, charmap, decode, data_table, gender3, exp_for, status_text, mark_active, _rom,
                        object_gfx_tables, fr_rom_mapsec, substructs)
 from ram3_layouts import (BACKUP_MAP_LAYOUT, BATTLE_POKEMON, ITEM_SLOT, MAIL, MENU, OBJECT_EVENT,
-                          OBJECT_EVENT_GRAPHICS_INFO, PLAYER_AVATAR, POKEMON, SAVE_BLOCK1_HEAD, SAVE_BLOCK2_HEAD, TASK,
-                          WINDOW)
+                          OBJECT_EVENT_GRAPHICS_INFO, PLAYER_AVATAR, POKEMON, ROAMER, SAVE_BLOCK1_HEAD, SAVE_BLOCK2_HEAD,
+                          TASK, WINDOW)
 from ram3_bag import BagMixin
 from ram3_boxes import BoxesMixin
 from ram3_dex import DexMixin, _FRLG_CATEGORY_LOOP, _dex_table, _dex_types, dex_entries  # noqa: F401
@@ -598,6 +598,44 @@ class Gen3Reader(WorldMixin, TextMixin, MenusMixin, BagMixin, RegionMapMixin, De
         national = sb2["nationalMagic"] == (0xB9 if frlg else 0xDA)
         return {"owned": sb2["owned"], "seen": sb2["seen"], "national": national and (frlg or sb2["pokedexMode"] == 1)}
 
+    # --- the roaming legendary ------------------------------------------------------------------------------------
+    # pokeemerald / pokefirered / pokeruby src/roamer.c: one struct Roamer in SaveBlock1 (ram3_layouts.ROAMER; Latios or
+    # Latias in R/S/E, Raikou, Entei or Suicune in FR/LG) and its place, sRoamerLocation (EWRAM, not saved: map group,
+    # number; the same address in the English and French ROMs, GetRoamerLocation's literal pool). It moves at each map
+    # change of the player (RoamerMove / RoamerMoveToOtherLocationSet, also when a saved game is continued). It is
+    # created with its full HP; HP and status are kept after each battle (UpdateRoamerHPStatus); caught or knocked out:
+    # active cleared (SetRoamerInactive).
+    def roamers(self):
+        """The roaming legendary still loose, as Gen 2's roamers() ([] before it is let loose, once caught or knocked
+        out): {"species", "dex", "level", "map", "map_id", "hp", "max_hp", "status", "status_kept", "shiny"}."""
+        if not self.ready():
+            return []
+        raw = self.bus.bytes(self.sb1() + self.lay["roamer"], ROAMER.size)
+        loc = tuple(self.bus.bytes(self.s("sRoamerLocation"), 2))
+        head = SAVE_BLOCK2_HEAD.read(self.bus.bytes(self.sb2(), SAVE_BLOCK2_HEAD.size))
+        r = self.roamer(raw, loc, int.from_bytes(head["playerTrainerId"], "little"))
+        return [r] if r else []
+
+    def roamer(self, raw, loc, ot_id):
+        """A struct Roamer's bytes at the map `loc` (group, number), the player's ids `ot_id` (the wild Pokémon takes
+        them: shiny test); None when it is not active."""
+        import boxmon
+        ro = ROAMER.read(raw)
+        sid = ro["species"]
+        if not ro["active"] or not 0 < sid < len(self.species):
+            return None
+        sp = self.species[sid]
+        bs = sp.get("base_stats") or {}
+        keys = ("hp", "attack", "defence", "speed", "special_attack", "special_defence")
+        if not all(k in bs for k in keys):
+            return None
+        ivs = [ro["ivs"] >> 5 * i & 31 for i in range(6)]
+        max_hp = boxmon.stats3([bs[k] for k in keys], ivs, (0,) * 6, ro["level"], ro["personality"] % 25)[0]
+        return {"species": self.local(sp), "dex": sp.get("national_dex_number") or 0, "level": ro["level"],
+                "map": self.map_name_at(loc), "map_id": f"{loc[0]}:{loc[1]}", "hp": ro["hp"], "max_hp": max_hp,
+                "status": status_text(ro["status"]), "status_kept": True,
+                "shiny": shiny.from_ids(ot_id, ro["personality"])}
+
     def read_state(self):
         if not self.ready():
             return {"game": self.name, "gen": 3, "map": "(écran titre / intro)", "map_id": "-", "x": 0, "y": 0,
@@ -628,7 +666,7 @@ class Gen3Reader(WorldMixin, TextMixin, MenusMixin, BagMixin, RegionMapMixin, De
             "playtime": [head["playTimeHours"], head["playTimeMinutes"], head["playTimeSeconds"]],
             "dex_owned": sum(bin(b).count("1") for b in head["owned"]),
             "party": self.party(), "bag": bag, "battle": battle, "menu": self.menu(),
-            "league": flags[clear >> 3] >> (clear & 7) & 1,
+            "league": flags[clear >> 3] >> (clear & 7) & 1, "roamers": self.roamers(),
         }
         if battle:
             foes = self.enemies()

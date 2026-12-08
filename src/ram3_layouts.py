@@ -91,6 +91,14 @@ SAVE_BLOCK2_HEAD = Layout(
     ("pokedexOrder", 0x18), ("pokedexMode", 0x19), ("nationalMagic", 0x1A), ("unknown2", 0x1B),
     ("unownPersonality", 0x1C, "u32"), ("spindaPersonality", 0x20, "u32"), ("unknown3", 0x24, "u32"),
     ("owned", 0x28, "bytes", 52), ("seen", 0x5C, "bytes", 52))
+# struct Roamer (include/global.h, the same in the three families): SaveBlock1's roaming legendary, at
+# ram3_base.LAYOUT's "roamer". ivs: as MON_DATA_IVS (5 bits each: HP, attack, defence, speed, sp. attack, sp. defence);
+# status: the low byte of status1 only; active: cleared once caught or knocked out (SetRoamerInactive)
+ROAMER = Layout(
+    "struct Roamer", 0x1C,
+    ("ivs", 0x00, "u32"), ("personality", 0x04, "u32"), ("species", 0x08, "u16"), ("hp", 0x0A, "u16"),
+    ("level", 0x0C), ("status", 0x0D), ("cool", 0x0E), ("beauty", 0x0F), ("cute", 0x10), ("smart", 0x11),
+    ("tough", 0x12), ("active", 0x13))
 # struct ItemSlot (4 bytes): the bag's pockets, the PC's items; the quantity XOR the save's key (E / FRLG bag)
 ITEM_SLOT = Layout("struct ItemSlot", 4, ("itemId", 0, "u16"), ("quantity", 2, "u16"))
 # struct BagPocket (gBagPockets[], 8 bytes)

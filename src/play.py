@@ -96,6 +96,19 @@ def shiny_note(e, battle):
     return " · chromatique (Pokémon d'un dresseur : ne se capture pas)"
 
 
+def roamer_text(r):
+    """A roaming legendary for `state` (a reader's `roamers()`): "ENTEI N40 sur Route 37 (10:3), PV 98/150 (...)".
+    hp None: never met, full HP (Gen 2: its DVs not drawn yet, so whether it is shiny is not known). "status": the
+    one it keeps (Gen 3+ keep it between battles, `status_kept`; Gen 2 keeps only the HP)."""
+    where = "" if r["map_id"] == "-" else f" ({r['map_id']})"   # ("-": Gen 5's roamer on no route for now)
+    s = f"{r['species']} N{r['level']} sur {r['map']}{where}, "
+    if r.get("hp") is None:
+        return s + "jamais rencontré (PV pleins)"
+    s += f"PV {r['hp']}/{r['max_hp']}" + (f" {r['status']}" if r.get("status") else "")
+    s += " (gardés d'une rencontre à l'autre" + (", statut compris)" if r.get("status_kept") else ", pas le statut)")
+    return s + (" ★ CHROMATIQUE" if r.get("shiny") else "")
+
+
 def fmt(st, op="state"):
     """The state as the agent reads it. The bag and the League line only for `state` (each command printed them:
     ~600 characters a command, read again at every later call of the step)."""
@@ -131,6 +144,8 @@ def fmt(st, op="state"):
         out.append("bag: " + ", ".join(f"{name} x{qty}" for name, qty in st["bag"]))
     if st.get("league") and op == "state":
         out.append("league: beaten (Hall of Fame)")
+    if st.get("roamers") and op == "state":
+        out.append("errants : " + " ; ".join(roamer_text(r) for r in st["roamers"]))
     if st.get("screenshot"):
         out.append("image: " + st["screenshot"])
     if st["screen"]:

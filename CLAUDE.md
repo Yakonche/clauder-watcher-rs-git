@@ -380,6 +380,9 @@ must not read it: the window passes `claudeMdExcludes` for this file (keep it th
   owner's order that plays clears the count; steps cut by the usage limit, a retune or the owner don't count. Seen:
   1.2.0's `./g` crashed on every call (`NameError` in `play.main`, never run by the `parse` tests) and auto mode
   started a step every 20 s for nothing. `tests/test_play.py` `Main` now runs whole `./g` lines.
+- Account refused (`account_refused`: subscription unpaid, signed out, API key refused): auto mode stops at once, the
+  step neither counts as a failure nor raises the level. Seen 2026-12-08 on Crystal: "can't use your Claude
+  subscription… payment is past due" was taken as game failures, the level climbed to bloqué (Opus xhigh, saved).
 - Model/effort change mid-step (`Worker::retune`): step stopped, resumed with `--resume` 2 s after the last change
   (entry `"\u{1}"+order`, never saved); full uncached re-read.
 - Orders go to `agent/<game>/ordres.md`; last 25 in the generated CLAUDE.md (`agent.orders_note`); each new
@@ -447,6 +450,19 @@ must not read it: the window passes `claudeMdExcludes` for this file (keep it th
   records it as a loaded state (`journal.state_loaded`), reads `event_state(key)`.
 - Rule: an unlock writes only what the distribution left (key item + flag/var/key), never the Pokémon. Agents try to
   catch every legendary, event ones included.
+- Roaming legendaries: `state` key `roamers` (list; [] when none loose), printed `errants : …` by `play.roamer_text`
+  (map + id, HP/max, status, kept-status note, shiny; `hp` None = "jamais rencontré"). They move on each map change of
+  the player; template rule « Légendaires errants » tells the agent to reread the line. Readers:
+  - Gen 2 `ram_gen2.roamers` (wRoamMon1-3: species, level, map group/number, HP u8, DVs BE word; group 0xFF = caught/KO;
+    HP 0 = never met, DVs drawn at first battle; status not kept). Tests `test_roamers2`.
+  - Gen 3 `ram3.roamers` (`ram3_layouts.ROAMER` 0x1C in SaveBlock1 at `LAYOUT[..]["roamer"]` E 0x31DC / FRLG 0x30D0 /
+    RS 0x3144; place `sRoamerLocation` (EWRAM, same address EN/FR); `ram3_map.map_name_at`). Created at full HP, no
+    "met" mark, so HP is always given; HP+status kept. Checked on live Émeraude Latias saves only. `test_roamers3`.
+  - Gen 4 `ram4_menus.roamers` (`ds_layouts.ROAMER4` 0x14, SAVE4 "roamers": DP 0x73A0 ×3, Pt 0x7FF4 ×6, HGSS 0x68B4
+    ×4; map = header id via `place`). No real save checked (offsets from PKHeX + decomps, injected RAM). `test_roamers4`.
+  - Gen 5 `ram5.roamers` (B/W only; B2W2 none): `ds_layouts.ENCOUNT5` (SAVE5 "encount" BW 0x21B00) holds 2 `ROAMER5`
+    (0x14); loose = active byte set and state (+0x2E) not 2/3; zone 0xFFFF = on no route (`map_id` "-", no "(-)" printed).
+    Movement seen on White with an injected record; no post-event save checked. `test_roamers5`.
 - Engine-played mini-games (reflex timing is out of the agent's reach):
   - `./g blend` (blender.py, R/S/E): `sBerryBlender` / R/S `gBerryBlenderData`, offsets in `LAYOUT`. TRAP: speed is
     added before A is read: press when `arrowPos+speed` is in BEST ([start+20,start+28), pos = (arrowPos>>8)+24).

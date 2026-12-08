@@ -1,5 +1,5 @@
 """Gen4Reader's texts and menus (ram4.py): the strings the game builds, the menus and shops, the save data
-(trainer, team, bag) and the event legendaries."""
+(trainer, team, bag, the roaming legendaries) and the event legendaries."""
 import time
 
 import numpy as np
@@ -7,9 +7,10 @@ import numpy as np
 import games
 import ram
 import rom4
+import shiny
 from ds_common import COUNT_AT, decode, MON, RAM0, RAM_LEN, text4
-from ds_boxes import exp_ends, GROWTH_AT
-from ds_layouts import POCKETS4, TRAINER_INFO
+from ds_boxes import exp_ends, GROWTH_AT, personal_files
+from ds_layouts import PERSONAL, POCKETS4, ROAMER4, TRAINER_INFO
 
 
 class Gen4Menus:
@@ -549,6 +550,46 @@ class Gen4Menus:
             out.append((label, items))
             at += 4 * size
         return out
+
+    # --- the roaming legendaries (`state`'s "errants" line) -------------------------------------------------
+    # A Roamer a slot in the save's general block (ds_layouts.ROAMER4, SAVE4 "roamers"). Let loose: active 1, its HP
+    # the max HP (pokeplatinum roaming_pokemon.c RoamingPokemon_ActivateSlot, pokeheartgold field_roamer.c
+    # Save_CreateRoamerByID); each battle keeps its HP and status (pokeplatinum roamer_after_battle.c; pokeheartgold
+    # encounter_check.c initRoamingWildmon gives them back, with the player's ids); caught or knocked out: the slot
+    # zeroed. Its map: the map header's number, as the field's location (MAP_HEADER_ROUTE_*, HG/SS MAP_ROUTE_*),
+    # moved with the route index the game draws from (SetNewMapLocation, ApplyRoamerLocation).
+    def roamers(self):
+        """The roaming legendaries still loose (play.roamer_text's dicts), [] before any is let loose, after their
+        capture, or with no save readable."""
+        g = self.general()
+        if g is None and self.party_at is not None:
+            g = self.party_at - self.sv["party"]
+        if g is None:
+            return []
+        mem = self.ram()
+        ot_id = TRAINER_INFO.get(mem, "id", g + self.sv["trainer"])
+        n = self.save4.fields["roamers"].count // ROAMER4.size
+        slots = ROAMER4.read_array(mem, n, g + self.save4.offset("roamers"))
+        return [r for r in (self.roamer(s, ot_id) for s in slots) if r]
+
+    def roamer(self, s, ot_id):
+        """One Roamer (ROAMER4.read's dict) for `state`; None: an empty slot (caught, knocked out, not let loose)."""
+        sp, level = s["species"], s["level"]
+        if s["active"] != 1 or not 0 < sp <= 493 or not 0 < level <= 100:
+            return None
+        base = self.base_hp(sp)
+        mid = s["map_id"]
+        return {"species": self.species_of(sp)[0], "dex": sp, "level": level, "map": self.place(mid) or f"carte {mid}",
+                "map_id": mid, "hp": s["hp"],
+                "max_hp": (2 * base + (s["ivs"] & 31)) * level // 100 + level + 10 if base else "?",
+                "status": ram.status_text(s["status"] & 0x7F | s["status"] >> 4 & 8), "status_kept": True,
+                "shiny": shiny.from_ids(ot_id, s["personality"])}
+
+    def base_hp(self, sp):
+        """The species' base HP from the ROM's base stats, None when not found."""
+        files = personal_files(self.name)
+        f = files[sp] if 0 < sp < len(files) else b""
+        return PERSONAL[4].get(f, "base_stats")[0] if len(f) >= 6 else None
 
     # --- the event legendaries (`./g event`: legends.py) ----------------------------------------------------
     # A distribution of the time (and the Action Replay codes of these events) left two things in the save: the key

@@ -162,25 +162,37 @@ PC_BOX = {"dpt": Layout("a PC box (pokeplatinum)", 0xFF0, ("pokemon", 0x00, "byt
           "hgss": Layout("PCBox (pokeheartgold)", 0x1000, ("pokemon", 0x00, "bytes", 30 * 136))}
 PC_BOX["pt"] = PC_BOX["dp"] = PC_BOX["dpt"]
 BOX_NAME = 0x28
+# a roaming legendary (pokeplatinum struct_defs/special_encounter.h Roamer, pokeheartgold roamer.h Roamer, PKHeX
+# Roamer4): the map header's number it is on (the field's location), the IVs (5 bits each from bit 0: HP first),
+# its HP and status (the battle's u8) kept between battles, 1 while it roams (caught or knocked out: zeroed)
+ROAMER4 = Layout("Roamer (pokeplatinum / pokeheartgold)", 0x14,
+                 ("map_id", 0x00, "s32"), ("ivs", 0x04, "u32"), ("personality", 0x08, "u32"), ("species", 0x0C, "u16"),
+                 ("hp", 0x0E, "u16"), ("level", 0x10), ("status", 0x11), ("active", 0x12))
 
 
-def _save4(name, storage, family, options, party, bag, vars_at, n_vars, apricorns=None, berries=None):
+def _save4(name, storage, family, options, party, bag, vars_at, n_vars, roamers, apricorns=None, berries=None):
     pockets = sum(n for _, n in POCKETS4["hgss" if family == "hgss" else "dpt"])
     extra = (("apricorn_trees", apricorns, "bytes", 31 * APRICORN_TREE.size),) if apricorns else (
         ("berry_patches", berries, "bytes", 128 * BERRY_PATCH.size),)
+    at, count = roamers
     return Layout(name, storage + PC_STORAGE[family].size,
                   ("options", options, "u16"), ("trainer_info", options + 4, "bytes", TRAINER_INFO.size),
                   ("party", party, "bytes", PARTY[4].size), ("bag", bag, "bytes", 4 * pockets),
                   ("vars", vars_at, "u16", n_vars), ("event_flags", vars_at + 2 * n_vars, "bytes", 0x200), *extra,
+                  ("roamers", at, "bytes", count * ROAMER4.size),
                   ("pc_storage", storage, "bytes", PC_STORAGE[family].size))
 
 
+# the roamers' slots (PKHeX GetRoamer; pokeplatinum SpecialEncounter.roamers, after the honey trees, the Poké Radar's
+# chains and the player's last two maps: 0x7F24 + 0xD0 in Platinum, the same order in Diamond / Pearl; pokeheartgold
+# RoamerSaveData.data, after two random words and the player's last two maps): Diamond / Pearl Mesprit, Cresselia
+# (Darkrai's slot unused), Platinum then Moltres, Zapdos, Articuno, HG/SS Raikou, Entei, Latias, Latios
 SAVE4 = {"pt": _save4("SAV4Pt (PKHeX): general block, then PC storage", 0xCF2C, "pt", 0x64, 0x98, 0x630, 0xDAC, 288,
-                      berries=0x20C4),
+                      (0x7FF4, 6), berries=0x20C4),
          "dp": _save4("SAV4DP (PKHeX): general block, then PC storage", 0xC100, "dp", 0x60, 0x90, 0x624, 0xD9C, 288,
-                      berries=0x1E84),
+                      (0x73A0, 3), berries=0x1E84),
          "hgss": _save4("SAV4HGSS (PKHeX): general block, then PC storage", 0xF700, "hgss", 0x60, 0x90, 0x644, 0xDE4,
-                        368, apricorns=0x2064)}
+                        368, (0x68B4, 4), apricorns=0x2064)}
 # SaveData: where the save's general block starts in it (Platinum 0x14, Diamond / Pearl 0x214: found on the
 # French Diamond by the trainer's money); HeartGold / SoulSilver: the one that gives a readable trainer name
 # (SoulSilver: 0x0C seen)
@@ -265,13 +277,27 @@ BATTLE_CONTEXT = Layout("BattleContext (pokeplatinum; the fields read)", 0x3144,
 # capacity always 6, its count, then the Pokémon), the options word and the trainer (PlayerData: name, TID | SID << 16),
 # the zone of the last door taken, the C-Gear's bytes (on, received: 0 0 before it is given, 1 1 on, 0 1 off),
 # the event flags (the trainers' bits: ram5.TRAINER_FLAG0), the misc block (money, badges, the event keys) and the
-# Pokédex (its magic, 4 bytes, caught, then seen as four arrays: male, female, shiny male, shiny female).
+# Pokédex (its magic, 4 bytes, caught, then seen as four arrays: male, female, shiny male, shiny female), the Encount
+# block (the roaming legendaries: ENCOUNT5).
 POCKETS5 = (("items", 0x000, 310), ("key", 0x4D8, 83), ("tm", 0x624, 109), ("medicine", 0x7D8, 48),
             ("berries", 0x898, 64))   # (the window's name, its place in the bag, its slots of 2 x u16)
 BOX5 = 0x1000
+# the roaming legendaries (Black / White; PKHeX's Roamer5 and Encount5BW): a roamer's zone (a route's zone, 0xFFFF on
+# none), nature, IVs (5 bits each from HP), personality, species, HP now, level, status (as a party Pokémon's low
+# byte), its "active" byte (the game moves it at each zone change of the player while set: seen on White); the
+# Encount block: the player's zone and the one before (written at each zone change), two roamers (PKHeX: Thundurus's,
+# then Tornadus's), each one's index in the field overlay's route table, each one's state (PKHeX: 0 not let loose,
+# 1 roaming, 2 knocked out, 3 caught), the swarm's seed. Black 2 / White 2 have the block (0x21900), no roamer.
+ROAMER5 = Layout("Roamer5 (PKHeX)", 0x14,
+                 ("zone", 0x00, "u16"), ("nature", 0x02, "u16"), ("ivs", 0x04, "u32"), ("pid", 0x08, "u32"),
+                 ("species", 0x0C, "u16"), ("hp", 0x0E, "u16"), ("level", 0x10), ("status", 0x11), ("active", 0x12))
+ENCOUNT5 = Layout("Encount5BW (PKHeX)", 0x34,
+                  ("zone_now", 0x00, "u16"), ("zone_before", 0x02, "u16"),
+                  ("roamers", 0x04, "bytes", 2 * ROAMER5.size), ("route_index", 0x2C, "u8", 2),
+                  ("roam_state", 0x2E, "u8", 2), ("swarm_seed", 0x30))
 
 
-def _save5(name, size, cgear_on, cgear_got, flags, misc, dex):
+def _save5(name, size, cgear_on, cgear_got, flags, misc, dex, encount):
     return Layout(name, size,
                   ("current_box", 0x00000), ("box_names", 0x00004, "bytes", 24 * 0x28), ("boxes_open", 0x003DD),
                   ("boxes", 0x00400, "bytes", 24 * BOX5), ("bag", 0x18400, "bytes", 0xA00),
@@ -282,11 +308,12 @@ def _save5(name, size, cgear_on, cgear_got, flags, misc, dex):
                   ("event_flags", flags, "bytes", 0x200),
                   ("money", misc, "u32"), ("badges", misc + 4), ("event_keys", misc + 0xB8, "u32", 2),
                   ("dex_magic", dex, "u32"), ("dex_caught", dex + 8, "bytes", 0x54),
-                  ("dex_seen", dex + 8 + 0x54, "bytes", 4 * 0x54))
+                  ("dex_seen", dex + 8 + 0x54, "bytes", 4 * 0x54),
+                  ("encount", encount, "bytes", ENCOUNT5.size))
 
 
-SAVE5 = {"bw": _save5("SAV5BW (PKHeX)", 0x24000, 0x1C029, 0x1C027, 0x203F0, 0x21200, 0x21600),
-         "b2w2": _save5("SAV5B2W2 (PKHeX)", 0x26000, 0x1C02E, 0x1C02F, 0x201F0, 0x21100, 0x21400)}
+SAVE5 = {"bw": _save5("SAV5BW (PKHeX)", 0x24000, 0x1C029, 0x1C027, 0x203F0, 0x21200, 0x21600, 0x21B00),
+         "b2w2": _save5("SAV5B2W2 (PKHeX)", 0x26000, 0x1C02E, 0x1C02F, 0x201F0, 0x21100, 0x21400, 0x21900)}
 # a character of the map: its table's entries (0x100 bytes each; the readers count from its tile x, +0x3C). Its
 # number (255 = the player) and zone, its sprite and script (the events file's character +2, +0x0A), the way it
 # faces (0 up, 1 down, 2 left, 3 right), its tile, then its place as 16.16 numbers centred on the tile (x, height, z)

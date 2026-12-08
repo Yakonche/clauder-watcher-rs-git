@@ -3,6 +3,7 @@ module ram re-exports it.
 """
 import numpy as np
 
+import boxmon
 import forms
 import games
 import mapart
@@ -196,6 +197,39 @@ class Gen2Reader(Reader):
 
     def event_flag(self, n):
         return self.rd(self.s("wEventFlags") + n // 8) >> (n % 8) & 1
+
+    # --- the roaming legendaries ----------------------------------------------------------------------------------
+    # pokecrystal / pokegold wRoamMon1-3 (roam_struct: species, level, map group, map number, HP on one byte, DVs on a
+    # big-endian word); Crystal's third is unused (Suicune waits at Tin Tower). They move to a map next to theirs at
+    # each change of map of the player (UpdateRoamMons). Caught or knocked out: map group GROUP_N_A (-1). HP 0: never
+    # met (LoadEnemyMon then draws the DVs and the full HP); the HP left after a battle are kept, not the status.
+    ROAM_GONE = 0xFF
+
+    def roamers(self):
+        """The roaming legendaries still loose: [{"species", "dex", "level", "map", "map_id", "hp" (None: never met,
+        full), "max_hp" and "shiny" once met}] ([] before they are let loose, after their capture)."""
+        out = []
+        for k in (1, 2, 3):
+            r = self.roamer(self.s(f"wRoamMon{k}"))
+            if r:
+                out.append(r)
+        return out
+
+    def roamer(self, a):
+        """One roam_struct at `a` (None: empty slot, caught or knocked out)."""
+        rd = self.rd
+        sp, level, group, number, hp = (rd(a + i) for i in range(5))
+        if not 0 < sp < 252 or group in (0, self.ROAM_GONE) or sp not in self.base:
+            return None
+        r = {"species": species_name(self.species, sp), "dex": sp, "level": level,
+             "map": self.maps.get((group, number), f"map {group}:{number}"), "map_id": f"{group}:{number}", "hp": None}
+        if not hp:
+            return r
+        dvs = rd(a + 5) << 8 | rd(a + 6)
+        stats = tuple(BASE_DATA.read(self.base[sp])["stats"])
+        r.update(hp=hp, max_hp=boxmon.stats12(stats, (dvs >> 12, dvs >> 8 & 15, dvs >> 4 & 15, dvs & 15), (0,) * 5, level)[0],
+                 shiny=shiny.gen2(dvs))
+        return r
 
     def save_loaded(self):
         """A game is being played (not the title screen, the intro): the player has a name and a sane team count."""
@@ -869,6 +903,7 @@ class Gen2Reader(Reader):
             "party": party,
             "bag": [it for _, items in self.pockets() for it in items],
             "league": rd(s("wHallOfFameCount")),  # Hall of Fame entries
+            "roamers": self.roamers(),
             "battle": rd(self.battle),
             "playtime": [(rd(s("wGameTimeHours")) << 8) | rd(s("wGameTimeHours") + 1),  # big-endian word
                          rd(s("wGameTimeMinutes")), rd(s("wGameTimeSeconds"))],

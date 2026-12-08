@@ -173,6 +173,10 @@ class Gen4Reader(Gen4Field, Gen4Menus, Gen4Battle, Gen4Storage, MainSeriesDS):
             st["bag"] = [it for _, items in self.pockets(moves=True) for it in items]
         except Exception:  # noqa: BLE001
             st["bag"] = []
+        try:
+            st["roamers"] = self.roamers()
+        except Exception:  # noqa: BLE001  (memory being rewritten: next look)
+            st["roamers"] = []
         p = self.player()
         if p:
             mid = self.map_id()

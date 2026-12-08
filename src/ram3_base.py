@@ -83,14 +83,16 @@ LAYOUT = {
     "emerald": {"key": 0xAC, "money": 0x490,
                 # bag pockets (offset in SaveBlock1, slots): items, key items, Poké Balls, TMs/HMs, berries
                 "pockets": ((0x560, 30), (0x5D8, 30), (0x650, 16), (0x690, 64), (0x790, 46)), "flags": 0x1270, "badge1": 0x867,
-                "badges": HOENN_BADGES, "backup_map": "gBackupMapLayout"},
+                "badges": HOENN_BADGES, "backup_map": "gBackupMapLayout",
+                "roamer": 0x31DC},   # (struct Roamer, ram3_layouts.ROAMER)
     "frlg": {"key": 0xF20, "money": 0x290,
              "pockets": ((0x310, 42), (0x3B8, 30), (0x430, 13), (0x464, 58), (0x54C, 43)), "flags": 0xEE0, "badge1": 0x820,
-             "badges": KANTO_BADGES, "backup_map": "VMap"},
+             "badges": KANTO_BADGES, "backup_map": "VMap", "roamer": 0x30D0},
     # Ruby / Sapphire: static save blocks (no pointers), no money / item encryption, older text and menu code
     "rs": {"key": None, "money": 0x490,
            "pockets": ((0x560, 20), (0x5B0, 20), (0x600, 16), (0x640, 64), (0x740, 46)), "flags": 0x1220, "badge1": 0x807,
-           "badges": HOENN_BADGES, "backup_map": "gBackupMapLayout", "static": True, "main_flags": 0x43D},
+           "badges": HOENN_BADGES, "backup_map": "gBackupMapLayout", "static": True, "main_flags": 0x43D,
+           "roamer": 0x3144},
 }
 # Ruby / Sapphire function names -> the Emerald ones the menu detection looks for
 RS_FUNCS = {"SUB_802C098": "HANDLEINPUTCHOOSEACTION", "HANDLEACTION_CHOOSEMOVE": "HANDLEINPUTCHOOSEMOVE",

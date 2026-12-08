@@ -70,6 +70,20 @@ class WorldMixin:
         fr = self.mapsec_name(self.bus.u8(self.s("gMapHeader") + MAP_HEADER.offset("regionMapSectionId")))
         return f"{fr} ({en})" if fr and fr.lower() != en.lower() else en
 
+    def map_name_at(self, key):
+        """map_name for any map (group, number), not the player's: its header's region-map section, found through
+        gMapGroups in the ROM."""
+        en = self.maps.get(key, f"map {key[0]}:{key[1]}")
+        try:
+            gptr = self.bus.u32(self.map_groups() + 4 * key[0])
+            hdr = self.bus.u32(gptr + 4 * key[1]) if 0x08000000 <= gptr < 0x0A000000 else 0
+        except (KeyError, ValueError):
+            return en
+        if not 0x08000000 <= hdr < 0x0A000000:
+            return en
+        fr = self.mapsec_name(self.bus.u8(hdr + MAP_HEADER.offset("regionMapSectionId")))
+        return f"{fr} ({en})" if fr and fr.lower() != en.lower() else en
+
     def fr_map(self, key):
         """Map (group, number) in French, for exits and passages: the town's region-map name from the ROM, then
         the room part of the pret name in French ('Rustboro City Pokemon Center 1F' -> 'Mérouville Centre Pokémon 1F')."""

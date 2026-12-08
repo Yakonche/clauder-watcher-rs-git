@@ -38,10 +38,10 @@ import pokerus
 import shiny
 from ram4 import RAM0, RAM_LEN, MainSeriesDS
 from ds_common import COUNT_AT, form_of, gender_of, PARTY_AT, party_values, stats_of, text5, unshuffle
-from ds_boxes import GROWTH_AT
+from ds_boxes import GROWTH_AT, personal_files
 from ds_layouts import (BATTLE_MOVE5, BATTLE_PARTY5, BATTLE_POKEMON5, BATTLE_SETUP5, BOX5, BOX_ARGS5,
-                        BOX_ARGS5_POINTED, BOX_NAME, CURSOR5, CURSOR_PLACE, DEX_MAGIC, MAP_OBJECT5, PARTY, PERSONAL,
-                        PLIST5, PLIST_ASKED5, PLIST_CARD5, POCKETS5, POKEMON_SIZE, SAVE5)
+                        BOX_ARGS5_POINTED, BOX_NAME, CURSOR5, CURSOR_PLACE, DEX_MAGIC, ENCOUNT5, MAP_OBJECT5, PARTY,
+                        PERSONAL, PLIST5, PLIST_ASKED5, PLIST_CARD5, POCKETS5, POKEMON_SIZE, ROAMER5, SAVE5)
 from rom4 import INSERT as rom4_insert
 
 MON = POKEMON_SIZE[5]   # 220 bytes
@@ -406,6 +406,62 @@ class Gen5Reader(MainSeriesDS):
             mem[bag + 4 * free:bag + 4 * free + 4] = np.frombuffer(struct.pack("<HH", item, 1), np.uint8)
         mem[at:at + 4] = np.frombuffer(struct.pack("<I", want), np.uint8)
         return ""
+
+    # --- the roaming legendaries ------------------------------------------------------------------------------------
+    # Black / White: Tornadus (Black) or Thundurus (White), let loose by the Route 7 house's storm event. Two Roamer5
+    # records in the save's Encount block (ds_layouts.ENCOUNT5: PKHeX's Encount5BW at block 56, 0x21B00; in RAM where
+    # the save's other blocks are, the game writing the player's zone there at each zone change). The game moves a
+    # record whose "active" byte is set at each zone change of the player (seen on White: one written with it moved,
+    # one with only its state byte at 1 did not): its zone becomes an entry of the field overlay's route table (White
+    # overlay 10: Routes 2 to 16 and 18, then 0xFFFF; its index in the block's route_index), 0xFFFF = on no route for
+    # now (seen several times, entering a Pokémon Center). Caught or knocked out: the state byte (PKHeX) 3 or 2. HP and
+    # status stay from one battle to the next. Black 2 / White 2 have no roamer (PKHeX hides its roamer box there).
+    NO_ROUTE = 0xFFFF
+
+    def roamers(self):
+        """The roaming legendaries still loose: [{"species", "dex", "level", "map", "map_id" (its zone, "-" on no
+        route), "hp" (None: not set, full), "max_hp", "status", "status_kept", "shiny"}] ([] before the storm event,
+        after its capture, in Black 2 / White 2, with no save loaded)."""
+        if self.family != "bw" or not self.held(self.party_at):
+            return []
+        mem, s = self.ram(), self.save_at()
+        at = s + self.save5.offset("encount")
+        if s < 0 or at + ENCOUNT5.size > len(mem):
+            return []
+        block = mem[at:at + ENCOUNT5.size].tobytes()
+        ot_id = self.save5.get(mem, "trainer_id", s)
+        first, states = ENCOUNT5.offset("roamers"), ENCOUNT5.get(block, "roam_state")
+        out = []
+        for k, state in enumerate(states):
+            r = self.roamer(block[first + ROAMER5.size * k:first + ROAMER5.size * (k + 1)], state, ot_id)
+            if r:
+                out.append(r)
+        return out
+
+    def roamer(self, raw, state, ot_id):
+        """One Roamer5 record (None: not let loose, knocked out or caught)."""
+        v = ROAMER5.read(raw)
+        sp, level, zone = v["species"], v["level"], v["zone"]
+        if not v["active"] or state in (2, 3) or not 0 < sp <= 649 or not 0 < level <= 100:
+            return None
+        place = "aucune route pour l'instant" if zone == self.NO_ROUTE else self.place(zone) or f"carte {zone}"
+        r = {"species": self.name_of("species", sp).upper(), "dex": sp, "level": level, "map": place,
+             "map_id": "-" if zone == self.NO_ROUTE else zone, "hp": None, "status_kept": True,
+             "shiny": shiny.from_ids(ot_id, v["pid"])}
+        if not v["hp"]:
+            return r
+        b = v["status"]
+        r.update(hp=v["hp"], max_hp=self.roamer_max_hp(sp, v["ivs"] & 31, level),
+                 status=ram.status_text(b & 0x7F | b >> 4 & 8))
+        return r
+
+    def roamer_max_hp(self, species, iv, level):
+        """A roamer's max HP (no effort values): (2 x base + IV) x level / 100 + level + 10; 0 when not known."""
+        files = personal_files(self.name)
+        f = files[species] if species < len(files) else b""
+        if len(f) < 6:
+            return 0
+        return (2 * PERSONAL[5].get(f, "base_stats")[0] + iv) * level // 100 + level + 10
 
     # a fighting Pokémon's own structure (ds_layouts.BATTLE_POKEMON5, found by its pointer to the Pokémon it was
     # made from; the same in Black / White and Black 2 / White 2): its four moves (BATTLE_MOVE5: the move, its PP,
@@ -1703,6 +1759,10 @@ class Gen5Reader(MainSeriesDS):
             st["badges"] = [str(k + 1) for k in range(8) if sv.get(mem, "badges", s) >> k & 1]
             if sv.get(mem, "dex_magic", s) == DEX_MAGIC:
                 st["dex_owned"] = int(np.unpackbits(np.frombuffer(sv.get(mem, "dex_caught", s), np.uint8)).sum())
+        try:
+            st["roamers"] = self.roamers()
+        except Exception:  # noqa: BLE001  (memory being rewritten: next look)
+            st["roamers"] = []
         try:
             st["bag"] = [it for _, items in self.pockets(moves=True) for it in items]
             mine, foes = self.battle()

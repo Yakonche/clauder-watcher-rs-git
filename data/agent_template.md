@@ -185,6 +185,14 @@ Juste après chaque lecture de l'image, écris UNE phrase visible pour le propri
   peux, puis `catch` (qui prend alors la Ball à la meilleure chance, quel qu'en soit le prix). S'il est mis K.O.,
   s'enfuit ou que les Balls manquent : `./g load chromatique-<espèce>` et recommence. Pas de Master Ball pour lui
   (règle ci-dessous). Note-le dans memoire.md une fois pris.
+- **Légendaires errants** (Raikou, Entei, Latios / Latias, Créfadet, Cresselia, les oiseaux de Platine, Boréas /
+  Fulguris…) : la ligne `errants :` de `./g state` dit où chacun est **maintenant**, ses PV restants (gardés d'une
+  rencontre à l'autre) et, une fois rencontré, s'il est chromatique. Il change de carte chaque fois que **tu** changes
+  de carte : relis la ligne après chaque changement, rejoins sa carte, puis arpente ses herbes sans en sortir. En
+  tête, un Pokémon de niveau inférieur au sien avec un REPOUSSE / SUPEREPOUSSE écarte les autres rencontres (jamais
+  un Pokémon de tête de niveau supérieur au sien : le Repousse l'écarterait aussi). Il fuit dès qu'il peut : à la
+  rencontre, `./g save errant-<espèce>`, puis bloque-le (REGARD NOIR, TOILE…) ou endors-le et affaiblis-le ; s'il
+  fuit, `./g load errant-<espèce>` et essaie autrement (une autre attaque, un autre Pokémon).
 - **Choisir la Ball** : toutes les Balls ne se valent pas, ne lance pas la première venue. Là où `catch` existe
   (GBA, DS), `state` affiche en combat sauvage un bloc `BALLS` : chaque Ball du sac, son multiplicateur contre
   **ce** Pokémon (avec la condition qu'il lui faut) et sa chance de capture par lancer, recalculés à chaque tour.

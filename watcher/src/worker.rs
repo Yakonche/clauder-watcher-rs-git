@@ -1390,8 +1390,22 @@ impl Worker {
                 "user",
             );
         }
-        self.count_auto_failure(auto, run.g_ok > 0, limited || retuned);
-        self.rate_next(&game, rated, ok || limited || retuned || self.stopped.load(Ordering::SeqCst));
+        let refused = !ok && (account_refused(&result) || account_refused(&err));
+        self.count_auto_failure(auto, run.g_ok > 0, limited || retuned || refused);
+        self.rate_next(&game, rated, ok || limited || retuned || refused || self.stopped.load(Ordering::SeqCst));
+        if refused {
+            // (retrying cannot help, and it is not the game's fault: no level up, auto mode stops at once)
+            self.st.lock().unwrap().set("auto", json!(false));
+            self.add(
+                "×",
+                tr(
+                    "MODE AUTO ARRÊTÉ · Claude Code ne peut pas utiliser ton compte Claude (abonnement à régler ou connexion perdue) : règle-le sur claude.ai, puis F2",
+                    "AUTO MODE STOPPED · Claude Code cannot use your Claude account (subscription to settle or signed out): fix it on claude.ai, then F2",
+                ),
+                "red",
+            );
+            return;
+        }
         if resume.is_some() && !ok && secs < 15.0 && !self.stopped.load(Ordering::SeqCst) {
             // the interrupted conversation could not be resumed: the order runs in a fresh step instead
             if order.is_empty() {
@@ -1701,6 +1715,15 @@ mod tests {
     use super::*;
 
     #[test]
+    fn an_unusable_account_is_told_apart() {
+        // (Claude Code's sentence of 8 December 2026, the Crystal run that stopped)
+        assert!(account_refused("Claude Code can't use your Claude subscription, usually because a payment is past due · Pay or renew at https://claude.ai/settings/billing (if you just paid, try again shortly), or use an Anthropic API key instead"));
+        assert!(account_refused("Invalid API key · Please run /login"));
+        assert!(!account_refused("Claude usage limit reached|1765200000"));
+        assert!(!account_refused("Soporifik est passé du niveau 19 au niveau 20."));
+    }
+
+    #[test]
     fn auto_stops_after_the_limit_of_steps_that_played_nothing() {
         let mut n = 0;
         for i in 1..=AUTO_FAIL_LIMIT {
@@ -1870,6 +1893,14 @@ fn map_summary(lines: &[&str], i: usize, lang: &str) -> Option<String> {
         "en" => format!(">> area map: {w} × {h} tiles"),
         _ => format!(">> carte de la zone : {w} × {h} cases"),
     })
+}
+
+/// A failed step's text saying Claude Code cannot use the account (subscription unpaid or ended, signed out, API key
+/// refused): no step can run until the owner fixes it, and it says nothing about the game.
+fn account_refused(text: &str) -> bool {
+    Regex::new(r"(?i)can.t use your claude subscription|payment is past due|claude\.ai/settings/billing|credit balance is too low|invalid api key|not logged in|please run /login|authentication_error|oauth token (has )?expired")
+        .unwrap()
+        .is_match(text)
 }
 
 /// Usage-limit reset time from Claude Code's message, as an epoch.
