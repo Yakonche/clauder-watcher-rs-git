@@ -156,14 +156,39 @@ struct Menu {
     col: usize,
     set_hl: Option<[usize; 2]>,
     set_seen: Option<(usize, usize)>,
-    /// the "Relectures" tab (the recorded games) instead of the games, and its highlighted row
+    /// the "Relectures" tab (the recorded games) instead of the games, its highlighted recording (place in that
+    /// tab) and the one last brought into view
     replays: bool,
     rep_hl: usize,
+    rep_shown: Option<usize>,
+    /// the recording whose deletion is being confirmed (place in `items`), and why the last try failed
+    rep_ask: Option<usize>,
+    rep_err: Option<String>,
 }
 
 impl Menu {
     fn new(items: Vec<Value>, hl: usize, first: bool) -> Self {
-        Menu { items, hl, first, cols: 1, shown: None, tab: false, col: 0, set_hl: None, set_seen: None, replays: false, rep_hl: 0 }
+        Menu {
+            items,
+            hl,
+            first,
+            cols: 1,
+            shown: None,
+            tab: false,
+            col: 0,
+            set_hl: None,
+            set_seen: None,
+            replays: false,
+            rep_hl: 0,
+            rep_shown: None,
+            rep_ask: None,
+            rep_err: None,
+        }
+    }
+
+    /// The recorded games, in the menu's order: their places in `items`.
+    fn recs(&self) -> Vec<usize> {
+        (0..self.items.len()).filter(|&k| self.items[k]["replay"].is_object()).collect()
     }
 }
 

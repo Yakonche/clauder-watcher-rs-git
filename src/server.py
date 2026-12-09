@@ -55,7 +55,7 @@ HOST, PORT = games.HOST, games.PORT
 FRAME_TAG, FRAME_HEADER, FRAME_SIZE = games.FRAME_TAG, games.FRAME_HEADER, games.FRAME_SIZE
 PUBLISH_EVERY = 1                    # frames: every picture (59.7 images/s at normal speed)
 PALETTES = tuple(games.DMG_PALETTES)  # DMG colouring modes (the window's "palette" menu)
-DASH_OPS = ("peek", "palette", "sound", "speed", "pad", "stylus", "abort", "note", "replay")  # answered at once, even during a command
+DASH_OPS = ("peek", "palette", "sound", "speed", "pad", "stylus", "abort", "note", "replay", "forget")  # answered at once, even during a command
 # ops that a game with its own command module (Game.ops: play4 for the DS games read in memory, ram_pmd for Mystery
 # Dungeon) runs there, and that a game played from the picture (blind) does not have
 ROUTED = ("walk", "goto", "map", "text", "fight", "run", "catch")
@@ -113,12 +113,13 @@ class Game(PeekMixin, StatesMixin, TextMixin, BattleMixin, MapMixin, FlyMixin):
         self.emu = emu.create(name, window=not headless, rom=self.rp.rom() if replay else None, clock=epoch)
         if self.journal:  # every button of the game goes through these two
             raw_press, raw_release = self.emu.press, self.emu.release
-            self.emu.press = lambda b: (self.journal.event("D", b), raw_press(b))[1]
-            self.emu.release = lambda b: (self.journal.event("U", b), raw_release(b))[1]
+            # (the journal can go while the game runs: the owner deleted the recording, op `forget`)
+            self.emu.press = lambda b: (self.journal and self.journal.event("D", b), raw_press(b))[1]
+            self.emu.release = lambda b: (self.journal and self.journal.event("U", b), raw_release(b))[1]
             if hasattr(self.emu, "touch"):  # the stylus too: "T x,y" down or moved, "t" lifted
                 raw_touch, raw_untouch = self.emu.touch, self.emu.untouch
-                self.emu.touch = lambda x, y: (self.journal.event("T", f"{int(x)},{int(y)}"), raw_touch(x, y))[1]
-                self.emu.untouch = lambda: (self.journal.event("t"), raw_untouch())[1]
+                self.emu.touch = lambda x, y: (self.journal and self.journal.event("T", f"{int(x)},{int(y)}"), raw_touch(x, y))[1]
+                self.emu.untouch = lambda: (self.journal and self.journal.event("t"), raw_untouch())[1]
         self.pyboy = getattr(self.emu, "pyboy", None)  # GB only: the Gen 1/2 readers and DMG colouring use it
         self.nds = games.GAMES[name]["platform"] == "nds"  # two screens, a stylus, nothing read from memory yet
         # played from the picture: no (or little) memory reading, so no walk / goto / text... (see ram4)
@@ -475,6 +476,26 @@ class Game(PeekMixin, StatesMixin, TextMixin, BattleMixin, MapMixin, FlyMixin):
         if self.rp:
             self.rp.control(cmd)
         return {"ok": True, "replay": self.rp.status() if self.rp else None}
+
+    @DASH.op("forget", args=CMD)
+    def dash_forget(self, cmd):
+        """Deletes a game's recording (the menu's "Relectures" tab): this game's own stops being recorded first (its
+        session file is closed); another game's folder is only deleted. Never the recording being played again."""
+        name = str(cmd.get("game", ""))
+        if name not in games.GAMES:
+            return {"error": f"FORGET: unknown game {name!r}"}
+        if self.rp and name == self.name:
+            return {"error": "REPLAY: this recording is being played again"}
+        if name == self.name and self.journal:
+            j, self.journal = self.journal, None
+            if j.f:
+                j.f.close()
+                j.f = None
+        try:
+            journal.forget(ROOT / "states" / name)
+        except OSError as e:
+            return {"error": f"FORGET: {e}"}
+        return {"ok": True}
 
     @DASH.op("stylus", args=CMD)
     def dash_stylus(self, cmd):  # the owner's mouse on the bottom screen (takes the game like the controller; the

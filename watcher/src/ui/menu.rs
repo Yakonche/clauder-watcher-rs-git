@@ -98,13 +98,15 @@ impl App {
         self.refresh_covers(ctx, &roms);
         // the "Modèle / Effort" tab: each list with its rows, current value and texts
         let sets = self.menu.as_ref().is_some_and(|m| m.tab).then(|| SET_PICKS.map(|p| (p, self.picker_rows(p), self.picker_current(p), self.picker_text(p))));
-        let now = {
+        let open = std::env::var("CLAUDE_POKEMON_SNAPSHOT_OPEN").ok().filter(|_| self.snapshot.is_some()).unwrap_or_default();
+        let (now, rep_grid) = {
             let st = self.worker.st.lock().unwrap();
-            (st.str("model"), st.str("effort"))
+            ((st.str("model"), st.str("effort")), st.flag("replay_grid") || open == "replays-grid")
         };
         let now = format!("{} · effort {}", self.worker.model_label(&now.0), now.1);
         let mut out = MenuOut::default();
-        let bubble_test = self.snapshot.is_some() && std::env::var("CLAUDE_POKEMON_SNAPSHOT_OPEN").as_deref() == Ok("bubble");
+        // (test: the bubble of the highlighted card or recording, without the mouse)
+        let bubble_test = matches!(open.as_str(), "bubble" | "replays-bubble" | "replays-grid");
         egui::Area::new(egui::Id::new("menu-shade")).order(egui::Order::Foreground).fixed_pos(screen.min).show(ctx, |ui| {
             let (r, _) = ui.allocate_exact_size(screen.size(), Sense::click());
             ui.painter().rect_filled(r, 0.0, Color32::from_black_alpha(215));
@@ -116,13 +118,20 @@ impl App {
         let cols = (((screen.width() * 0.94 - 40.0 + gap) / (card_w + gap)).floor() as usize).clamp(1, n);
         menu.cols = cols;
         let width = cols as f32 * (card_w + gap) - gap;
-        let f = MenuFrame { covers, sets: &sets, now: &now, screen, width, cols, card_w, card_h, gap, bubble_test };
+        let f = MenuFrame { covers, sets: &sets, now: &now, screen, width, cols, card_w, card_h, gap, bubble_test, rep_grid };
         egui::Area::new(egui::Id::new("menu")).order(egui::Order::Tooltip).anchor(Align2::CENTER_CENTER, vec2(0.0, 0.0)).show(ctx, |ui| {
             egui::Frame::new().fill(hex(0x0f1216)).stroke(Stroke::new(2.0, hex(0xc9a227))).corner_radius(12).inner_margin(Margin::same(20)).show(ui, |ui| {
                 menu_panel(ui, menu, &f, &mut out);
             });
         });
-        let MenuOut { choice, flip, flip_rep, rep_pick, hovered, picked, orders_of, close } = out;
+        let MenuOut { choice, flip, flip_rep, rep_pick, hovered, picked, orders_of, close, rep_view, rep_ask } = out;
+        if let Some(grid) = rep_view {
+            self.worker.st.lock().unwrap().set("replay_grid", json!(grid));
+        }
+        if let (Some(k), Some(m)) = (rep_ask, &mut self.menu) {
+            m.rep_ask = Some(k);
+            m.rep_err = None;
+        }
         if let Some((p, k)) = choice {
             self.choose(p, k);
         }
@@ -186,6 +195,16 @@ impl App {
                 }
             }
         }
+        // a recording to delete: asked again over the whole menu, deleted on "Supprimer"
+        let asked = self.menu.as_ref().and_then(|m| m.rep_ask.map(|k| (k, m.rep_err.clone())));
+        if let Some((k, err)) = asked {
+            match forget_dialog(ctx, &self.menu.as_ref().unwrap().items[k], err.as_deref()) {
+                Some(true) => self.forget_rec(k),
+                Some(false) => self.keep_rec(),
+                None => {}
+            }
+            return;
+        }
         if let Some(name) = rep_pick {
             self.start_replay(name);
             return;
@@ -198,6 +217,35 @@ impl App {
             self.pick(name);
         } else if close {
             self.menu = None;
+        }
+    }
+
+    /// Deletes the recording of game `k` of the menu (asked in the "Relectures" tab, then confirmed): it leaves the
+    /// tab; a refusal (the recording plays, a file is held) is written in the confirmation, which stays.
+    pub(super) fn forget_rec(&mut self, k: usize) {
+        let Some(menu) = &mut self.menu else { return };
+        let name = menu.items[k]["name"].as_str().unwrap_or("").to_string();
+        let done = if self.snapshot.is_some() {
+            // test: nothing deleted, the game named for the test to read
+            std::fs::write("runtime/snapshot-forget.txt", &name).map_err(|e| e.to_string())
+        } else {
+            sys::forget_recording(&name)
+        };
+        if let Err(e) = done {
+            menu.rep_err = Some(e);
+            return;
+        }
+        menu.items[k]["replay"] = Value::Null;
+        menu.rep_ask = None;
+        menu.rep_err = None;
+        menu.rep_hl = menu.rep_hl.min(menu.recs().len().saturating_sub(1));
+    }
+
+    /// The recording asked to be deleted is kept (Annuler, Échap).
+    pub(super) fn keep_rec(&mut self) {
+        if let Some(m) = &mut self.menu {
+            m.rep_ask = None;
+            m.rep_err = None;
         }
     }
 
@@ -236,6 +284,8 @@ struct MenuFrame<'a> {
     gap: f32,
     /// test: the bubble of the highlighted card, without the mouse
     bubble_test: bool,
+    /// the "Relectures" tab as cards (else one line per recording)
+    rep_grid: bool,
 }
 
 /// What the games menu's box asks for this frame (acted on once it is drawn).
@@ -250,6 +300,10 @@ struct MenuOut {
     picked: Option<String>,
     orders_of: Option<(String, String)>,
     close: bool,
+    /// the "Relectures" tab's view picked (true: the cards)
+    rep_view: Option<bool>,
+    /// a recording to delete (its game's place in the items), to confirm
+    rep_ask: Option<usize>,
 }
 
 /// The "Modèle / Effort" lists being drawn: the highlighted row of each, the row under the mouse, the row clicked.
@@ -282,7 +336,7 @@ fn menu_panel(ui: &mut egui::Ui, menu: &mut Menu, f: &MenuFrame<'_>, out: &mut M
         ui.painter().text(pos2(tab.right() + 12.0, tab.center().y), Align2::LEFT_CENTER, now, mono(13.0), col::DIM);
     }
     // a tab at the top right (left of the close cross): the recorded games, then back to the games
-    let recs: Vec<Value> = menu.items.iter().filter(|g| g["replay"].is_object()).cloned().collect();
+    let recs = menu.recs();
     let (label, tip) = if menu.replays {
         (tr("Choisir un jeu", "Pick a game"), tr("revenir aux jeux", "back to the games"))
     } else {
@@ -309,7 +363,7 @@ fn menu_panel(ui: &mut egui::Ui, menu: &mut Menu, f: &MenuFrame<'_>, out: &mut M
     } else if menu.replays {
         let body_h = max_h.min(need.max(640.0));
         ui.allocate_ui_with_layout(vec2(width, body_h), egui::Layout::top_down(egui::Align::Min), |ui| {
-            menu_replays(ui, menu, &recs, width, body_h, &mut out.rep_pick);
+            menu_replays(ui, menu, f, &recs, body_h, out);
         });
     } else {
         egui::ScrollArea::vertical()
@@ -398,19 +452,38 @@ fn set_rows(ui: &mut egui::Ui, menu: &mut Menu, c: usize, on: bool, set: &SetLis
     }
 }
 
-/// The "Relectures" tab (a box `width` × `body_h`): the recorded games, one row each (a click plays one again).
-fn menu_replays(ui: &mut egui::Ui, menu: &mut Menu, recs: &[Value], width: f32, body_h: f32, rep_pick: &mut Option<String>) {
-    ui.set_width(width);
+/// A recording's card in the "Relectures" grid: its height (box art, then five lines of text).
+const REC_CARD_H: f32 = 346.0;
+
+/// The "Relectures" tab (a box `f.width` × `body_h`): the recorded games (`recs`: their places in the menu's items),
+/// one line each or one card each (the switch at the top right). A click plays one again; its cross, a right click
+/// or Suppr asks to delete it; the mouse over one shows the screen of the game's last save point in a bubble.
+fn menu_replays(ui: &mut egui::Ui, menu: &mut Menu, f: &MenuFrame<'_>, recs: &[usize], body_h: f32, out: &mut MenuOut) {
+    ui.set_width(f.width);
     ui.set_min_height(body_h);
-    ui.label(RichText::new(tr("Parties enregistrées", "Recorded games")).font(FontId::new(20.0, FontFamily::Name("bold".into()))).color(col::GOLD));
+    ui.horizontal(|ui| {
+        ui.label(RichText::new(tr("Parties enregistrées", "Recorded games")).font(FontId::new(20.0, FontFamily::Name("bold".into()))).color(col::GOLD));
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            // (laid out from the right: the last one first)
+            let views = [
+                (tr("grille", "grid"), f.rep_grid, tr("une carte par partie, avec sa jaquette", "one card per game, with its box art")),
+                (tr("liste", "list"), !f.rep_grid, tr("une ligne par partie", "one line per game")),
+            ];
+            if let Some(i) = toggles(ui, &views, col::CLAUDE) {
+                out.rep_view = Some(i == 0);
+            }
+        });
+    });
     ui.label(
         RichText::new(tr(
             "Chaque nouvelle partie est enregistrée dès son premier écran : les touches à l'image près, les sauvegardes rechargées, \
              les pensées et messages de Claude, tes ordres. Elle se rejoue ici à l'identique dans l'émulateur. \
-             Entrée ou un clic pour la lancer ; pendant la relecture : F2 pause / lecture, F9 vitesse, F3 quitter.",
+             Entrée ou un clic pour la lancer ; sa croix, un clic droit ou Suppr pour la supprimer ; \
+             pendant la relecture : F2 pause / lecture, F9 vitesse, F3 quitter.",
             "Every new game is recorded from its first screen: the buttons to the frame, the saves loaded, \
              Claude's thoughts and messages, your orders. It plays again here exactly as it went, in the emulator. \
-             Enter or a click to start it; during the replay: F2 pause / play, F9 speed, F3 leave.",
+             Enter or a click to start it; its cross, a right click or Del to delete it; \
+             during the replay: F2 pause / play, F9 speed, F3 leave.",
         ))
         .font(FontId::new(14.0, FontFamily::Proportional))
         .color(col::GREY),
@@ -428,24 +501,211 @@ fn menu_replays(ui: &mut egui::Ui, menu: &mut Menu, recs: &[Value], width: f32, 
     }
     let moved = ui.input(|i| i.pointer.delta() != egui::Vec2::ZERO);
     egui::ScrollArea::vertical().id_salt("menu-replays").max_height(ui.available_height()).auto_shrink([false, false]).show(ui, |ui| {
-        for (k, g) in recs.iter().enumerate() {
-            let r = &g["replay"];
-            let secs = r["frames"].as_f64().unwrap_or(0.0) / 59.7275;
-            let n = r["sessions"].as_u64().unwrap_or(0);
-            let (played, plural, from, to) = (fmt_t(secs), if n > 1 { "s" } else { "" }, replay_date(r, "created"), replay_date(r, "updated"));
-            let note = trf!(
-                "{played} de jeu · {n} session{plural} · commencée le {from} · dernière image le {to}",
-                "{played} played · {n} session{plural} · begun {from} · last frame {to}"
-            );
-            let resp = choice_row(ui, g["title"].as_str().unwrap_or("?"), &note, false, k == menu.rep_hl);
-            if resp.hovered() && moved {
-                menu.rep_hl = k;
-            }
-            if resp.clicked() {
-                *rep_pick = g["name"].as_str().map(String::from);
-            }
+        if f.rep_grid {
+            rec_cards(ui, menu, f, recs, moved, out);
+        } else {
+            rec_rows(ui, menu, f, recs, moved, out);
         }
     });
+}
+
+/// A recording's numbers: play time, sessions, first and last frame's dates.
+fn rec_numbers(r: &Value) -> (String, u64, String, String) {
+    let secs = r["frames"].as_f64().unwrap_or(0.0) / 59.7275;
+    (fmt_t(secs), r["sessions"].as_u64().unwrap_or(0), replay_date(r, "created"), replay_date(r, "updated"))
+}
+
+/// The recordings, one line each: the game's title, then its numbers on the right, and its cross when lit.
+fn rec_rows(ui: &mut egui::Ui, menu: &mut Menu, f: &MenuFrame<'_>, recs: &[usize], moved: bool, out: &mut MenuOut) {
+    for (j, &k) in recs.iter().enumerate() {
+        let g = &menu.items[k];
+        let (played, n, from, to) = rec_numbers(&g["replay"]);
+        let plural = if n > 1 { "s" } else { "" };
+        let note = trf!(
+            "{played} de jeu · {n} session{plural} · commencée le {from} · dernière image le {to}",
+            "{played} played · {n} session{plural} · begun {from} · last frame {to}"
+        );
+        let title = g["title"].as_str().unwrap_or("?").to_string();
+        let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 30.0), Sense::click());
+        let lit = j == menu.rep_hl;
+        let p = ui.painter();
+        if lit {
+            p.rect_filled(rect, 4.0, hex(0x2a2f38));
+        }
+        p.text(rect.left_center() + vec2(10.0, 0.0), Align2::LEFT_CENTER, format!("  {title}"), mono(15.0), col::LIGHT);
+        p.text(rect.right_center() - vec2(44.0, 0.0), Align2::RIGHT_CENTER, note, FontId::new(13.0, FontFamily::Proportional), col::DIM);
+        let cross = Rect::from_center_size(pos2(rect.right() - 18.0, rect.center().y), vec2(24.0, 24.0));
+        let del = (lit || resp.contains_pointer()) && delete_cross(ui, cross, k);
+        rec_mouse(ui, menu, f, (j, k), &resp, del, moved, out);
+    }
+}
+
+/// The recordings as cards, `f.cols` to a row (the same grid as the games).
+fn rec_cards(ui: &mut egui::Ui, menu: &mut Menu, f: &MenuFrame<'_>, recs: &[usize], moved: bool, out: &mut MenuOut) {
+    let cols = f.cols.max(1);
+    for (r, row) in recs.chunks(cols).enumerate() {
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing = vec2(f.gap, f.gap);
+            for (c, &k) in row.iter().enumerate() {
+                rec_card(ui, menu, f, (r * cols + c, k), moved, out);
+            }
+        });
+        ui.add_space(f.gap - 4.0);
+    }
+}
+
+/// Recording `j` of the tab (game `k` of the menu) as a card: the game's box art, its cross, its title and numbers.
+fn rec_card(ui: &mut egui::Ui, menu: &mut Menu, f: &MenuFrame<'_>, (j, k): (usize, usize), moved: bool, out: &mut MenuOut) {
+    let card_w = f.card_w;
+    let (rect, resp) = ui.allocate_exact_size(vec2(card_w, REC_CARD_H), Sense::click());
+    let lit = j == menu.rep_hl;
+    let g = &menu.items[k];
+    let p = ui.painter();
+    p.rect_filled(rect, 10.0, if lit { hex(0x1f2e45) } else { hex(0x161b22) });
+    p.rect_stroke(rect, 10.0, if lit { Stroke::new(2.0, col::GOLD) } else { Stroke::new(1.0, hex(0x2c323c)) }, StrokeKind::Inside);
+    // the box art, whole, in a square slot (as on the games' cards)
+    let slot = Rect::from_min_size(rect.min + vec2(12.0, 12.0), vec2(card_w - 24.0, card_w - 24.0));
+    p.rect_filled(slot, 6.0, hex(0x0b0d10));
+    match f.covers.get(g["rom"].as_str().unwrap_or("")).and_then(|(_, t)| t.as_ref()).filter(|_| !plain()) {
+        Some((tex, [w, h])) => {
+            let s = (slot.width() / *w as f32).min(slot.height() / *h as f32);
+            let r = Rect::from_center_size(slot.center(), vec2(*w as f32 * s, *h as f32 * s));
+            p.image(tex.id(), r, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
+        }
+        None => {
+            let t = if plain() { tr("jaquette du jeu", "box art") } else { tr("pas de jaquette", "no box art") };
+            p.text(slot.center(), Align2::CENTER_CENTER, t, FontId::new(13.0, FontFamily::Proportional), col::DIM);
+        }
+    }
+    rec_card_text(ui, g, rect, slot);
+    let cross = Rect::from_min_size(pos2(slot.right() - 30.0, slot.top() + 6.0), vec2(24.0, 24.0));
+    let del = (lit || resp.contains_pointer()) && delete_cross(ui, cross, k);
+    rec_mouse(ui, menu, f, (j, k), &resp, del, moved, out);
+}
+
+/// A recording card's text under its box art (`slot`): the game's title, console and sessions, play time, dates.
+fn rec_card_text(ui: &egui::Ui, g: &Value, rect: Rect, slot: Rect) {
+    let (played, n, from, to) = rec_numbers(&g["replay"]);
+    let plural = if n > 1 { "s" } else { "" };
+    let (small, tiny) = (FontId::new(13.0, FontFamily::Proportional), FontId::new(12.0, FontFamily::Proportional));
+    let lines = [
+        (g["title"].as_str().unwrap_or("?").to_string(), FontId::new(18.0, FontFamily::Name("bold".into())), col::GOLD),
+        (format!("{} · {n} session{plural}", g["console"].as_str().unwrap_or("")), small.clone(), col::GREY),
+        (trf!("{played} de jeu", "{played} played"), small, col::GREEN),
+        (trf!("commencée le {from}", "begun {from}"), tiny.clone(), col::DIM),
+        (trf!("dernière image le {to}", "last frame {to}"), tiny, col::DIM),
+    ];
+    let mut y = slot.bottom() + 10.0;
+    for (text, font, c) in lines {
+        let mut j = LayoutJob::single_section(text, TextFormat { font_id: font, color: c, ..Default::default() });
+        j.wrap.max_width = rect.width() - 28.0;
+        j.wrap.max_rows = 1;
+        let gal = ui.fonts(|f| f.layout_job(j));
+        let h = gal.size().y;
+        ui.painter().galley(pos2(rect.left() + 14.0, y), gal, c);
+        y += h + 2.0;
+    }
+}
+
+/// What the mouse and the keys did to recording `j` of the tab (game `k` of the menu; `resp` its line or card, `del`
+/// its cross clicked): brought into view when the keys reach it, lit under a moving mouse, its bubble, played or
+/// asked to be deleted. Nothing while a deletion is being confirmed.
+#[allow(clippy::too_many_arguments)]
+fn rec_mouse(ui: &egui::Ui, menu: &mut Menu, f: &MenuFrame<'_>, (j, k): (usize, usize), resp: &egui::Response, del: bool, moved: bool, out: &mut MenuOut) {
+    let over = resp.contains_pointer();
+    if j == menu.rep_hl && menu.rep_shown != Some(j) {
+        menu.rep_shown = Some(j);
+        if !over {
+            ui.scroll_to_rect(resp.rect, None);
+        }
+    }
+    if menu.rep_ask.is_some() {
+        return;
+    }
+    if over && moved {
+        menu.rep_hl = j;
+    }
+    match ui.ctx().pointer_hover_pos().filter(|_| over) {
+        Some(p) => out.hovered = Some((k, p)),
+        None if f.bubble_test && j == menu.rep_hl => out.hovered = Some((k, resp.rect.center())),
+        None => {}
+    }
+    if del || resp.secondary_clicked() {
+        out.rep_ask = Some(k);
+    } else if resp.clicked() {
+        out.rep_pick = menu.items[k]["name"].as_str().map(String::from);
+    }
+}
+
+/// The red cross of recording `k` (in `r`), that asks to delete it: true when clicked.
+fn delete_cross(ui: &egui::Ui, r: Rect, k: usize) -> bool {
+    let resp = ui
+        .interact(r, egui::Id::new(("rec-delete", k)), Sense::click())
+        .on_hover_cursor(egui::CursorIcon::PointingHand)
+        .on_hover_text(tr("supprimer cet enregistrement (Suppr)", "delete this recording (Del)"));
+    let p = ui.painter();
+    p.rect_filled(r, 5.0, if resp.hovered() { hex(0x3a1c1c) } else { hex(0x0f1216) });
+    let c = if resp.hovered() { hex(0xff6b6b) } else { col::RED };
+    let s = r.width() * 0.22;
+    p.line_segment([r.center() + vec2(-s, -s), r.center() + vec2(s, s)], Stroke::new(2.5, c));
+    p.line_segment([r.center() + vec2(-s, s), r.center() + vec2(s, -s)], Stroke::new(2.5, c));
+    resp.clicked()
+}
+
+/// The question asked before a recording is deleted (game `g` of the menu), over the whole menu; `err`: why the last
+/// try failed. Some(true): delete it, Some(false): keep it, None: no answer yet (Entrée and Échap: `menu_keys`).
+fn forget_dialog(ctx: &egui::Context, g: &Value, err: Option<&str>) -> Option<bool> {
+    let screen = ctx.screen_rect();
+    let mut answer = None;
+    // one layer above the menu (and its bubble): the shade takes the clicks that miss the box
+    egui::Area::new(egui::Id::new("forget-recording")).order(egui::Order::Debug).fixed_pos(screen.min).show(ctx, |ui| {
+        let (r, _) = ui.allocate_exact_size(screen.size(), Sense::click());
+        ui.painter().rect_filled(r, 0.0, Color32::from_black_alpha(160));
+        let at = Rect::from_center_size(screen.center() - vec2(0.0, 60.0), vec2(600.0, 10.0));
+        let mut child = ui.new_child(egui::UiBuilder::new().max_rect(at).layout(egui::Layout::top_down(egui::Align::Min)));
+        egui::Frame::new().fill(hex(0x0f1216)).stroke(Stroke::new(2.0, col::RED)).corner_radius(12).inner_margin(Margin::same(20)).show(&mut child, |ui| {
+            ui.set_width(560.0);
+            answer = forget_body(ui, g, err);
+        });
+    });
+    answer
+}
+
+/// The deletion question's words and buttons: which recording, what goes and what stays.
+fn forget_body(ui: &mut egui::Ui, g: &Value, err: Option<&str>) -> Option<bool> {
+    let (played, n, from, _) = rec_numbers(&g["replay"]);
+    let plural = if n > 1 { "s" } else { "" };
+    let title = g["title"].as_str().unwrap_or("?");
+    ui.label(RichText::new(tr("Supprimer cet enregistrement ?", "Delete this recording?")).font(FontId::new(20.0, FontFamily::Name("bold".into()))).color(col::RED));
+    ui.add_space(4.0);
+    ui.label(RichText::new(trf!("{title} · {played} de jeu · {n} session{plural} · commencée le {from}", "{title} · {played} played · {n} session{plural} · begun {from}")).font(mono(14.0)).color(col::GOLD));
+    ui.add_space(8.0);
+    let after = if g["started"].as_bool().unwrap_or(false) {
+        tr(
+            "La partie elle-même n'est pas touchée : sa sauvegarde reste et Claude peut continuer à y jouer. Mais elle ne sera plus enregistrée, car un enregistrement part toujours du tout premier écran.",
+            "The game itself is not touched: its save stays and Claude can go on playing it. But it will not be recorded any more: a recording always starts from the very first screen.",
+        )
+    } else {
+        tr("La prochaine nouvelle partie de ce jeu sera de nouveau enregistrée dès son premier écran.", "The next new game of this one will be recorded again from its first screen.")
+    };
+    let text = trf!("Il sera effacé pour de bon : cette partie ne pourra plus être relue. {after}", "It is deleted for good: this game can never be played again here. {after}");
+    ui.label(RichText::new(text).font(FontId::new(14.0, FontFamily::Proportional)).color(col::LIGHT));
+    if let Some(e) = err {
+        ui.add_space(6.0);
+        ui.label(RichText::new(trf!("Pas supprimé : {e}", "Not deleted: {e}")).font(FontId::new(14.0, FontFamily::Proportional)).color(col::RED));
+    }
+    ui.add_space(14.0);
+    let mut answer = None;
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 12.0;
+        if key_button(ui, line_job(tr("Supprimer (Entrée)", "Delete (Enter)"), mono(14.0), Color32::WHITE), hex(0x5a1d1d), col::RED).clicked() {
+            answer = Some(true);
+        }
+        if key_button(ui, line_job(tr("Annuler (Échap)", "Cancel (Esc)"), mono(14.0), col::LIGHT), hex(0x161b22), hex(0x2c323c)).clicked() {
+            answer = Some(false);
+        }
+    });
+    answer
 }
 
 /// A recording's date, `key` of its "replay" object: 2026-11-16 21:38:09 -> 16/11/2026 21:38 (else the text as it is).

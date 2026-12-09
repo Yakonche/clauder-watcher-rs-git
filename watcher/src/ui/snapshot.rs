@@ -11,9 +11,12 @@ impl App {
                 m.tab = true;
             }
         }
-        if s.menu && s.step == 0 && std::env::var("CLAUDE_POKEMON_SNAPSHOT_OPEN").as_deref() == Ok("replays") {
-            if let Some(m) = &mut self.menu {
-                m.replays = true;
+        // (OPEN=replays, replays-grid, replays-bubble; replays-delete: the deletion of the first one asked)
+        let open = std::env::var("CLAUDE_POKEMON_SNAPSHOT_OPEN").unwrap_or_default();
+        if let (true, true, Some(m)) = (s.menu && s.step == 0, open.starts_with("replays"), &mut self.menu) {
+            m.replays = true;
+            if open == "replays-delete" && m.rep_ask.is_none() {
+                m.rep_ask = m.recs().first().copied();
             }
         }
         match std::env::var("CLAUDE_POKEMON_SNAPSHOT_OPEN").as_deref() {

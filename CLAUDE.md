@@ -1142,6 +1142,13 @@ Sky (European ROM):
   engine is up is lost.
 - Replay `engine --server --replay GAME` (`server.Replay`): ROM hard-linked in `runtime/replay/`, nothing saved,
   commands refused; dash ops `note`, `replay` (`pause`, `speed` 1/2/3/5/10/0=max), `peek.replay`.
+- Menu tab "Relectures" (`menu_replays`, 1.3.0): list (`rec_rows`) or cards with box art (`rec_cards`, the games'
+  grid), switch saved as `replay_grid` in watch-state; mouse over one = the menu's bubble (`resume.webp`). Delete:
+  red cross on the lit one, right click or Suppr, then `forget_dialog` (Entrée / Échap). `sys::forget_recording`:
+  server up → dash op `forget {game}` (closes the running game's journal, `Game.journal = None`; the press/release
+  wrappers check it; refuses the recording being replayed), else `remove_dir_all`. `journal.forget`. A game with an
+  autosave is never recorded again after that (`wanted`). Snapshot OPEN=replays / replays-grid / replays-bubble /
+  replays-delete (test mode deletes nothing: `runtime/snapshot-forget.txt`). Tests `tests/test_forget_replay.py`.
 - GB cartridge clock: PyBoy's RTC is compiled (`from cpython cimport time`): it reads the PC's clock, patching `time`
   did nothing (removed). Between loads it counts CPU cycles; a state load advanced it by the PC's time since the
   save, so replays drifted (Crystal, ~80 s: hRTCSeconds off from frame 0, then another route). `emu.stamp_rtc` (every

@@ -24,6 +24,7 @@ state, so a difference left never outlives a session.
 """
 import gzip
 import json
+import shutil
 import time
 import zlib
 from pathlib import Path
@@ -40,6 +41,13 @@ def meta(states):
         return json.loads((folder(states) / "meta.json").read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return None
+
+
+def forget(states):
+    """Deletes a game's recording (the owner asked, in the menu's "Relectures" tab). A game that has a save is not
+    recorded again (see `wanted`): a recording only ever starts from the very first frame."""
+    if folder(states).exists():
+        shutil.rmtree(folder(states))
 
 
 def wanted(states):

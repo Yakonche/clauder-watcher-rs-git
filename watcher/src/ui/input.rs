@@ -101,6 +101,16 @@ impl App {
                 m.surrender_focus(id);
             }
         });
+        // a recording's deletion being confirmed: Entrée deletes it, Échap keeps it, no other key
+        if let Some(k) = menu.rep_ask {
+            let (enter, escape) = ctx.input(|i| (i.key_pressed(Key::Enter), i.key_pressed(Key::Escape)));
+            if enter {
+                self.forget_rec(k);
+            } else if escape {
+                self.keep_rec();
+            }
+            return;
+        }
         if ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, Key::Tab)) {
             menu.tab = !menu.tab;
             menu.replays = false;
@@ -120,25 +130,35 @@ impl App {
             )
         });
         if menu.replays {
-            // the recorded games: ↑ ↓, Entrée plays, Échap back to the games
-            let recs: Vec<String> = menu.items.iter().filter(|g| g["replay"].is_object()).filter_map(|g| g["name"].as_str().map(String::from)).collect();
+            // the recorded games: the arrows (↑ ↓ in the list, as on the games' cards in the grid), Entrée plays,
+            // Suppr asks to delete, Échap back to the games
             if escape {
                 menu.replays = false;
                 return;
             }
+            let recs = menu.recs();
             let n = recs.len();
-            if n > 0 {
-                if up {
-                    menu.rep_hl = (menu.rep_hl + n - 1) % n;
-                }
-                if down {
-                    menu.rep_hl = (menu.rep_hl + 1) % n;
-                }
-                menu.rep_hl = menu.rep_hl.min(n - 1);
-                if enter {
-                    let name = recs[menu.rep_hl].clone();
-                    self.start_replay(name);
-                }
+            if n == 0 {
+                return;
+            }
+            let grid = self.worker.st.lock().unwrap().flag("replay_grid");
+            let row = if grid { menu.cols.clamp(1, n) } else { 1 };
+            let hl = menu.rep_hl.min(n - 1);
+            menu.rep_hl = match (up, down, left && grid, right && grid) {
+                (true, _, _, _) if grid => hl.checked_sub(row).unwrap_or(hl),
+                (true, _, _, _) => (hl + n - 1) % n,
+                (_, true, _, _) if grid => if hl + row < n { hl + row } else { hl },
+                (_, true, _, _) => (hl + 1) % n,
+                (_, _, true, _) => (hl + n - 1) % n,
+                (_, _, _, true) => (hl + 1) % n,
+                _ => hl,
+            };
+            if ctx.input(|i| i.key_pressed(Key::Delete)) {
+                menu.rep_ask = Some(recs[menu.rep_hl]);
+                menu.rep_err = None;
+            } else if enter {
+                let name = menu.items[recs[menu.rep_hl]]["name"].as_str().unwrap_or("").to_string();
+                self.start_replay(name);
             }
             return;
         }

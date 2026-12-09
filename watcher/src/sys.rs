@@ -152,6 +152,24 @@ pub fn games_menu() -> Vec<Value> {
         .unwrap_or_default()
 }
 
+/// Deletes a game's recording (states\<game>\replay\). A running emulator server is asked (it may be recording that
+/// game: it stops first; it refuses the recording it plays again); with none, the folder is deleted here.
+pub fn forget_recording(game: &str) -> Result<(), String> {
+    if server_alive() {
+        let r = send(&serde_json::json!({"op": "forget", "game": game}), Duration::from_secs(20))?;
+        return match r["error"].as_str() {
+            Some(e) if e.starts_with("REPLAY") => Err(crate::model::tr("cet enregistrement est en cours de relecture : quitte-la d'abord (F3)", "this recording is being played: leave it first (F3)").into()),
+            Some(e) => Err(e.to_string()),
+            None => Ok(()),
+        };
+    }
+    let dir = root().join("states").join(game).join("replay");
+    match std::fs::remove_dir_all(&dir) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e.to_string()),
+        _ => Ok(()),
+    }
+}
+
 pub fn current_game() -> String {
     std::fs::read_to_string(runtime().join("game.txt")).map(|s| s.trim().to_string()).unwrap_or_else(|_| "red".into())
 }

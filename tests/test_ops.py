@@ -19,7 +19,7 @@ import server  # noqa: E402
 OLD_GAME = {"touch", "drag", "stroke", "press", "walk", "fight", "run", "catch", "fly", "blend", "voltorbe", "concours",
             "fouille", "box", "dex", "event", "poffin", "goto", "map", "text", "tick", "save", "load", "state",
             "use", "type"}
-OLD_DASH = {"peek", "palette", "sound", "pad", "note", "replay", "stylus", "abort", "speed"}
+OLD_DASH = {"peek", "palette", "sound", "pad", "note", "replay", "stylus", "abort", "speed", "forget"}
 OLD_PLAY4 = {"walk", "goto", "map", "text", "fight", "run", "catch"}
 OLD_PMD = {"walk", "goto", "map", "text", "fight", "use", "type"}
 
