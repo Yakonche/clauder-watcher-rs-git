@@ -73,6 +73,9 @@ impl App {
             self.menu_keys(ctx, sets);
             return;
         }
+        if self.worker.replaying() {
+            self.player_keys(ctx);
+        }
         for k in pressed {
             let a = match k {
                 Key::F2 => Act::Auto,

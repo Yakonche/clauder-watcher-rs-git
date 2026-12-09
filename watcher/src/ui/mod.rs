@@ -29,6 +29,7 @@ mod input;
 mod lightbox;
 mod menu;
 mod pickers;
+mod player;
 mod snapshot;
 mod widgets;
 
@@ -268,6 +269,12 @@ pub struct App {
     order_h: Option<f32>,
     /// the order box (its text), for the right-click test (OPEN=order-menu)
     order_rect: Rect,
+    /// a replay's slider dragged: the frame under the mouse
+    seek_drag: Option<f64>,
+    /// a replay's jump just asked: (frame, the engine's jump count then, when), drawn until the engine has it
+    seek_hold: Option<(f64, u64, Instant)>,
+    /// the pictures of the replay's keyframes (the slider's bubble), see player.rs
+    thumbs: player::Thumbs,
     /// what the Partie panel shows: the team, the bag, the Pokédex, the game's options
     party_tab: PartyTab,
     /// the Pokédex tab's own state (its filter, its view)
@@ -450,6 +457,9 @@ impl App {
             feed_open: Default::default(),
             order_h: None,
             order_rect: Rect::NOTHING,
+            seek_drag: None,
+            seek_hold: None,
+            thumbs: Default::default(),
             party_tab: PartyTab::Team,
             dex: Default::default(),
             boxes: Default::default(),

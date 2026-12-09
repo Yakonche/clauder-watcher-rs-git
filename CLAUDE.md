@@ -20,7 +20,7 @@ must not read it: the window passes `claudeMdExcludes` for this file (keep it th
 |---|---|
 | `ClaudePokemon.exe` | the window (Rust, eframe/egui 0.31, built from `watcher/`) |
 | `watcher/src/main.rs` | entry: panic hook → `runtime/watch.log`, kill-on-close job, viewport (maximized, or off screen in snapshot mode) |
-| `watcher/src/ui/` | `App` (`mod.rs`: state, types, core; `frame.rs`: `update` as a sequence of panel methods (header, key bar, order box, team, middle column, screen, map, feed, overlays); `menu.rs` games menu and covers; `feed.rs`; `input.rs` keys and controller; `pickers.rs` F4/F5/F9; `editor.rs` F1; `font_menu.rs` F12; `bag.rs`; `agent_panel.rs` usage; `lightbox.rs` screenshots; `widgets.rs`; `snapshot.rs` test mode). Children use `use super::*;` and `pub(super)` |
+| `watcher/src/ui/` | `App` (`mod.rs`: state, types, core; `frame.rs`: `update` as a sequence of panel methods (header, key bar, order box, team, middle column, screen, map, feed, overlays); `menu.rs` games menu and covers; `feed.rs`; `input.rs` keys and controller; `pickers.rs` F4/F5/F9; `editor.rs` F1; `font_menu.rs` F12; `bag.rs`; `agent_panel.rs` usage; `lightbox.rs` screenshots; `player.rs` replay player bar; `widgets.rs`; `snapshot.rs` test mode). Children use `use super::*;` and `pub(super)` |
 | `watcher/src/shots.rs` | save a feed screenshot: `rfd` dialog owned by the window (on a thread), last folder in watch-state `shot_dir` |
 | `watcher/src/worker.rs` | agent loop (`claude -p` per step in `agent/<game>/`, stream-json → feed), engine polling (`peek`), commands (`/auto /game /stop /now /model /effort /ordres /oublie` or an order), immediate orders (`order_now`: `taskkill /T` on the step, `abort` op, then `claude -p --resume <same session>`; a resume failing in < 15 s runs the order fresh), `set_model` / `set_effort` / `set_speed`, `model_label`, `models`, toggles (F7 sound, F6 display, F10 team language); settings `volume` (0..100, header slider, synced each peek) and `pad_resume_s` (30 s, 0 = never; `pad_timer` in `poll_game`) |
 | `watcher/src/sys.rs` | project root, `runtime/`, `dev.json`, engine process (`ensure_server`, detached + breakaway), TCP JSON `send`, shared-memory frames, job object, `claude.exe` lookup |
@@ -51,7 +51,7 @@ must not read it: the window passes `claudeMdExcludes` for this file (keep it th
 | `src/agent.py` | `agent_dir()` renders `data/agent_template.md` into `agent/<game>/CLAUDE.md` + `g` wrapper; `games_menu()` |
 | `src/audio.py` | `AudioOut` (sounddevice), volume 0..100 (0 = stream closed, the default; gain (v/100)² in `push`), ≤ 0.15 s queued |
 | `build/` | `build_exe.cmd` (icon → PyInstaller → `engine\` → `cargo build --release`), `claude_pokemon.spec`, `make_icon.py`; `port_gb.py` / `port_all.py` (GB symbols carried over from another build: `data/ported/`); `portfn.py` / `portaddr.py` (French GBA functions by code); `guide_from_pdf.py`; `get_cores.ps1`, `get_models.ps1` |
-| `runtime/` | `game.txt`, `palette.txt`, `watch-state.json`, `log.txt`, `watch.log`, `server.lock`, `server.port`, `replay/`, `traductions/`, `boxes-<game>.json` |
+| `runtime/` | `game.txt`, `palette.txt`, `watch-state.json`, `log.txt`, `watch.log`, `server.lock`, `server.port`, `replay/`, `replay-index/`, `replay-keys/<game>/`, `traductions/`, `boxes-<game>.json` |
 | `agent/<game>/` | `CLAUDE.md` (generated), `memoire.md` (kept), `archive.md`, `ordres.md` (standing orders), `g` (→ engine `--play`), `shots/` (WebP), `guide.md` + `guide/` |
 | `data/` | GB pret `.sym` + `map_constants.asm`; `charmaps/` (per language); `ported/` (French G/S/C symbols); `gen3/` (pokebot-gen3 symbols, language patches, charmap, map groups, species/moves/items JSON in every language); `guides/<game>.md`; `icons/`; `agent_template.md` |
 | `cores/`, `rom/`, `states/<game>/` | mGBA + melonDS DS cores, `cores/system/` BIOS; ROMs + battery saves; `autosave.state` (after every command), `resume.json` / `resume.webp` (menu), `battery/`, `replay/` |
@@ -1140,8 +1140,30 @@ Sky (European ROM):
   `Game(name, record=False)` for tests. Small (~1 MB for days of Crystal).
 - Edit notes add `"d"` (diff lines) to the note JSON; replay returns it via `peek`'s `since`. A note sent before the
   engine is up is lost.
-- Replay `engine --server --replay GAME` (`server.Replay`): ROM hard-linked in `runtime/replay/`, nothing saved,
-  commands refused; dash ops `note`, `replay` (`pause`, `speed` 1/2/3/5/10/0=max), `peek.replay`.
+- Replay `engine --server --replay GAME` (`replay.py`: `Track` = events + position, `Replay` the player, `Indexer`):
+  ROM hard-linked in `runtime/replay/`, nothing saved, commands refused; dash ops `note`, `replay` (`pause`, `speed`
+  1/2/3/5/10/0=max, `seek` frame), `peek.replay` (+ `starts`, `ready` spans, `seek`/`seek_from`, `cut`, `indexing`).
+- Player bar (1.3.0, `ui/player.rs`, in the order box's place): play/pause, slider (sessions ticked, `ready` lighter,
+  hover bubble = time · session), speed; ←/→ 10 s, Maj 1 min, Ctrl 10 min, Espace pause (read from the key events,
+  modifiers included: `consume_key` missed Ctrl+arrows). A jump = nearest start ≤ target among: keyframe, session
+  start (`can_start`), a state the game loaded mid-session (`loads`, not GBA), or "here"; then `run_fast` (`emu.fast`:
+  PyBoy `tick(n, True)`, mGBA frame by frame) in STEP_S slices between peeks, picture published each slice. Notes:
+  backward = cut at the start's cursor (session, event), forward = read from the logs without pictures (`skip_notes`);
+  pictures redone only for the last PICTURES frames. Each jump start and end bumps `cut`: the window empties its feed
+  and takes the last 400 notes (`replay_cut`; peek sends `cut`, notes refused until it matches).
+- Keyframes `runtime/replay-keys/<game>/<frame:011>-<session>-<log size>.key` (JSON header line + zlib state + GBA
+  battery), every 3600 frames (DS: at its reloads), by `engine --replay-index GAME --owner PID` (IDLE priority,
+  CREATE_NO_WINDOW, own ROM copy `runtime/replay-index/`, resumes at its last key, stops with the server); thrown away
+  when meta `created`/`rom_sha1` differ; 3 games kept. Crystal: ~53 keys in 25 s, 13 kB each. Beside each key a
+  picture `<frame>-<tag>.webp` (lossy, ~7 kB; DS both screens at half size; DMG games coloured by `replay.look` =
+  `server.Game.rgb` with the viewer's palette): the slider's hover bubble shows the one at or before the mouse
+  (`Thumbs` in player.rs, list re-read every 3 s, only within `every` frames of it).
+- Exactness (tests/test_replay_seek.py, RAM hashes vs a frame-by-frame run): GB and GBA exact (a GBA state lacks its
+  battery: keys carry it, `NNNN.sav.z` per session since 1.3.0, power-on `boot` snapshot). melonDS's JIT: a run
+  continued after a load differs from an unbroken one (RAM off after ~10 frames), but two runs from one load agree; so
+  DS recordings reload (`journal.reloaded`, event R, every RELOAD_EVERY=18000 frames) and DS keyframes are taken only
+  there. JIT off would be exact but slower (162-179 vs 248-433 fps on title screens). DS recordings before 1.3.0: no
+  R, no indexer (jumps from session starts / loads only).
 - Menu tab "Relectures" (`menu_replays`, 1.3.0): list (`rec_rows`) or cards with box art (`rec_cards`, the games'
   grid), switch saved as `replay_grid` in watch-state; mouse over one = the menu's bubble (`resume.webp`). Delete:
   red cross on the lit one, right click or Suppr, then `forget_dialog` (Entrée / Échap). `sys::forget_recording`:
@@ -1290,7 +1312,8 @@ Sky (European ROM):
   `SNAPSHOT_PLAIN=1` (`plain()`: no game graphics).
 - Snapshot variables (`CLAUDE_POKEMON_SNAPSHOT_*`): `_OPEN=` replays|bubble|bag|bag-grid|feed-drag|solo|editor|fonts|…,
   `_MENU=1`, `_REPLAY=game`, `_KEYS="F9@6,F2@10"`, `_SEND=text`, `_SEND_LATER="9|/model sonnet"`, `_HOVER="x,y"`,
-  `_CLICK="x,y@s"` (a sourced emulator takes ~9 s to start).
+  `_CLICK="x,y@s"` (a sourced emulator takes ~9 s to start). Coordinates in points: the off-screen window is at 2
+  pixels per point (3840 px = 1920 pt). Replay slider: `runtime/snapshot-timeline.txt` (left right y height ppp).
 - Parallel agents work in their own dev copies; patches are re-applied in order by `reapply*.sh` onto fresh live files.
   Regression = `state` on every saved state of the family before/after, diffed (`regl.sh`, `reg_g4f.sh`/`regcmp.py`,
   `rreg.py`/`rregdiff.py`): only intended lines may change.

@@ -9,19 +9,15 @@ game at its real speed while the agent thinks); `speed` (set by the dashboard's 
 The owner can take over with a game controller (dashboard op `pad`): the running command stops at once and
 agent commands are refused until the dashboard gives the game back (`pad` with `release`).
 """
-import base64
 import importlib
 import io
 import json
 import mmap
-import os
 import select
-import shutil
 import socket
 import sys
 import time
 from collections import deque
-from pathlib import Path
 
 import numpy as np
 from PIL import Image
@@ -32,6 +28,7 @@ import emu
 import games
 import icons
 import journal
+from replay import Replay
 import ram
 import ram3
 import play4
@@ -61,7 +58,6 @@ DASH_OPS = ("peek", "palette", "sound", "speed", "pad", "stylus", "abort", "note
 ROUTED = ("walk", "goto", "map", "text", "fight", "run", "catch")
 TOUCH_OPS = {"only": lambda g: hasattr(g.emu, "touch"), "refusal": "{op}: cette console n'a pas d'écran tactile"}
 SHOTS_KEPT = 30                      # screenshots kept in agent/<game>/shots/ (the agent reads the last one)
-REPLAY_SPEEDS = (1, 2, 3, 5, 10, 0)  # 0 = as fast as the PC goes
 
 HOLD_FRAMES = 8
 AFTER_FRAMES = 20
@@ -244,6 +240,8 @@ class Game(PeekMixin, StatesMixin, TextMixin, BattleMixin, MapMixin, FlyMixin):
         self.frames += 1
         if self.journal:
             self.journal.frame += 1
+            if self.nds and self.journal.frame % journal.RELOAD_EVERY == 0:
+                self.journal.reloaded(self.emu)
         if self.frames % PUBLISH_EVERY == 0:
             self.publish()
         if self.pace:
@@ -430,7 +428,8 @@ class Game(PeekMixin, StatesMixin, TextMixin, BattleMixin, MapMixin, FlyMixin):
     def dash_peek(self, cmd):
         out = self.peek(cmd.get("map"))
         if self.rp:
-            out["replay"]["notes"] = self.rp.notes_since(int(cmd.get("since", 0)))
+            cut = cmd.get("cut")
+            out["replay"]["notes"] = self.rp.notes_since(int(cmd.get("since", 0)), None if cut is None else int(cut))
         return out
 
     @DASH.op("palette", args=CMD)
@@ -472,7 +471,7 @@ class Game(PeekMixin, StatesMixin, TextMixin, BattleMixin, MapMixin, FlyMixin):
         return {"ok": True, "recording": bool(self.journal)}
 
     @DASH.op("replay", args=CMD)
-    def dash_replay(self, cmd):  # pause / speed of a replay
+    def dash_replay(self, cmd):  # pause / speed of a replay, a jump to a frame (the window's slider)
         if self.rp:
             self.rp.control(cmd)
         return {"ok": True, "replay": self.rp.status() if self.rp else None}
@@ -615,142 +614,6 @@ GAME.add("type", lambda g, cmd: g.ops.run(g, "type", cmd), args=CMD, only=lambda
          refusal="type: seulement dans Donjon Mystère Explorateurs du Ciel ; ici, le nom se tape avec press")
 
 
-class Replay:
-    """A recording played again (states/<game>/replay/, see journal.py): the emulator runs a copy of the ROM with
-    the battery the recording started with, loads the states the game loaded and gets the buttons on their frames.
-    The window's notes come back at their frames, for its feed."""
-
-    def __init__(self, game):
-        self.g = game
-        self.dir = journal.folder(game.states)
-        self.meta = journal.meta(game.states) or {}
-        self.logs = journal.session_logs(self.dir)
-        self.si = -1                # session being played
-        self.events, self.ei = [], 0
-        self.frame = 0              # frame in the session
-        self.done = 0               # frames of the sessions already played
-        self.total = max(int(self.meta.get("frames", 0)), 1)
-        self.t0 = 0                 # epoch ms of the session's start
-        self.paused, self.ended = False, not self.logs
-        self.speed = 1
-        self.notes = []             # (number, epoch ms, note)
-        self.shot = None
-
-    def rom(self):
-        """A copy of the ROM in runtime/replay/ (a hard link when possible), with the recording's first battery
-        beside it under the name each emulator reads: the real battery save is never read nor written."""
-        src = games.rom_path(self.g.name)
-        d = games.RUNTIME / "replay"
-        shutil.rmtree(d, ignore_errors=True)
-        d.mkdir(parents=True, exist_ok=True)
-        dst = d / src.name
-        try:
-            os.link(src, dst)
-        except OSError:
-            shutil.copyfile(src, dst)
-        boot = self.dir / "boot.sav"
-        if boot.exists():
-            sav = games.GAMES[self.g.name]["platform"] in ("gba", "nds")   # (GB: <rom>.ram)
-            shutil.copyfile(boot, dst.with_suffix(".sav") if sav else Path(str(dst) + ".ram"))
-        return dst
-
-    def start_epoch(self):
-        """The hour (epoch) the first session started at: the console of a replay boots at that hour."""
-        for _, path in self.logs[:1]:
-            for _, _, code, payload in journal.read_log(path):
-                if code == "S":
-                    return int(payload or 0) / 1000 or None
-        return None
-
-    def next_session(self):
-        self.done += self.frame
-        self.frame = 0
-        self.si += 1
-        if self.si >= len(self.logs):
-            self.ended = True
-            self.note({"k": "l", "m": "★", "c": "user", "t": "Fin de l'enregistrement"}, int(time.time() * 1000))
-            return
-        self.events, self.ei = journal.read_log(self.logs[self.si][1]), 0
-
-    def step(self):
-        """One frame of the recording (or a still picture while paused / at the end)."""
-        g = self.g
-        if self.paused or self.ended:
-            g.publish()
-            time.sleep(1 / 60)
-            return
-        if self.si < 0:
-            self.next_session()
-            return
-        while self.ei < len(self.events) and self.events[self.ei][0] <= self.frame:
-            _, ms, code, payload = self.events[self.ei]
-            self.ei += 1
-            self.play_event(code, payload, ms)
-        if self.ei >= len(self.events):
-            # the session's last event (its autosave): the next session starts from that very state
-            self.next_session()
-            return
-        g.pace = self.speed
-        g.step()
-        self.frame += 1
-
-    def play_event(self, code, payload, ms):
-        """One event of the recording: a session's hour, a button down / up, the stylus, a state, a picture, a note."""
-        g = self.g
-        if code == "S":
-            self.t0 = int(payload or 0)
-            if hasattr(g.emu, "clock") and self.t0:  # the console's clock: this session's own hour
-                g.emu.clock.base, g.emu.clock.frames = self.t0 / 1000, 0
-            return
-        if code == "D":
-            g.emu.press(payload)
-            return
-        if code == "U":
-            g.emu.release(payload)
-            return
-        if code == "T" and hasattr(g.emu, "touch"):
-            x, _, y = payload.partition(",")
-            g.emu.touch(int(x), int(y))
-            return
-        if code == "t" and hasattr(g.emu, "untouch"):
-            g.emu.untouch()
-            return
-        if code == "K" and payload:
-            g.emu.load_bytes(journal.state_bytes(self.dir, payload))
-            return
-        if code == "P":
-            self.shot = g.picture()
-            return
-        if code == "N":
-            try:
-                self.note(json.loads(payload), self.t0 + ms)
-            except ValueError:
-                pass
-
-    def note(self, n, t):
-        if isinstance(n, dict) and n.get("k") == "img":  # the picture Claude read: the last screenshot's frame
-            if not self.shot:
-                return
-            n = {"k": "img", "webp": base64.b64encode(self.shot).decode()}
-        self.notes.append((len(self.notes) + 1, t, n))
-
-    def notes_since(self, seq):
-        return [list(x) for x in self.notes[seq:seq + 300]]
-
-    def control(self, cmd):
-        if "pause" in cmd:
-            self.paused = bool(cmd["pause"])
-        if "speed" in cmd and int(cmd["speed"]) in REPLAY_SPEEDS:
-            self.speed = int(cmd["speed"])
-        self.g.next_t = time.perf_counter()
-
-    def status(self):
-        return {"frame": self.done + self.frame, "total": self.total, "session": self.si + 1,
-                "sessions": len(self.logs), "paused": self.paused, "ended": self.ended, "speed": self.speed,
-                "created": self.meta.get("created", ""), "last": len(self.notes)}
-
-
-
 def read_line(conn):
     data = b""
     while not data.endswith(b"\n"):
@@ -775,19 +638,6 @@ def single_instance():
                 sys.exit("another server is already running")
             time.sleep(0.1)
     return f
-
-
-def process_alive(pid):
-    """Windows: is this process still running? (OpenProcess + GetExitCodeProcess == STILL_ACTIVE)"""
-    import ctypes
-    k32 = ctypes.windll.kernel32
-    h = k32.OpenProcess(0x1000, False, pid)  # PROCESS_QUERY_LIMITED_INFORMATION
-    if not h:
-        return False
-    code = ctypes.c_ulong()
-    ok = k32.GetExitCodeProcess(h, ctypes.byref(code))
-    k32.CloseHandle(h)
-    return bool(ok) and code.value == 259
 
 
 def answer_client(srv, game):
@@ -841,7 +691,7 @@ def serve():
             continue
         if game.owner and time.time() - last_check > 2:
             last_check = time.time()
-            if not process_alive(game.owner):
+            if not games.process_alive(game.owner):
                 game.autosave_now()
                 break
         if game.rp:
@@ -853,6 +703,8 @@ def serve():
             game.autosave_now()
             running = False
     port_file.unlink(missing_ok=True)
+    if game.rp:
+        game.rp.close()
     game.sound.close()
     if game.journal:
         game.journal.close()

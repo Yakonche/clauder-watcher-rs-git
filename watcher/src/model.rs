@@ -407,6 +407,12 @@ impl Dash {
         }
     }
 
+    /// The feed emptied (a replay's jump: it is filled again with the notes before the new moment).
+    pub fn clear_feed(&mut self) {
+        self.lines.clear();
+        self.partial = None;
+    }
+
     pub fn add(&mut self, mark: &str, text: &str, c: &str) {
         self.close_partial();
         let mut v = prefix(mark, c);

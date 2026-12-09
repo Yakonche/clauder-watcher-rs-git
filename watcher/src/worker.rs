@@ -134,6 +134,8 @@ pub struct Worker {
     replay: Mutex<Option<String>>,
     /// notes of the replay already put in the feed
     replay_seq: AtomicU64,
+    /// the replay's jumps seen (the engine's `cut`): at each, the feed starts again from the notes before
+    replay_cut: AtomicU64,
     /// no agent step until a game is picked in the menu (a replay watched before any game was chosen)
     hold: AtomicBool,
     /// Hall of Fame entries already announced, by game
@@ -201,6 +203,7 @@ impl Worker {
             models: Mutex::new(Vec::new()),
             replay: Mutex::new(None),
             replay_seq: AtomicU64::new(0),
+            replay_cut: AtomicU64::new(0),
             hold: AtomicBool::new(false),
             league: Mutex::new(std::collections::HashMap::new()),
             retunes: AtomicU64::new(0),
@@ -428,6 +431,7 @@ impl Worker {
             let _ = sys::send(&json!({"op": "quit"}), Duration::from_secs(120));
             std::thread::sleep(Duration::from_millis(1500));
             me.replay_seq.store(0, Ordering::SeqCst);
+            me.replay_cut.store(0, Ordering::SeqCst);
             *me.replay.lock().unwrap() = Some(name.clone());
             {
                 let mut d = me.dash.lock().unwrap();
@@ -488,6 +492,14 @@ impl Worker {
 
     /// The recording's notes that came with a peek: feed lines at their own hour, pictures Claude read.
     pub(crate) fn replay_notes(&self, g: &Value) {
+        // a jump (the engine's count changed): the feed is emptied, then filled with the last notes before it
+        let cut = g["replay"]["cut"].as_u64().unwrap_or(0);
+        if cut != self.replay_cut.load(Ordering::SeqCst) {
+            self.replay_cut.store(cut, Ordering::SeqCst);
+            self.replay_seq.store(g["replay"]["last"].as_u64().unwrap_or(0).saturating_sub(400), Ordering::SeqCst);
+            self.dash.lock().unwrap().clear_feed();
+            return;
+        }
         for n in g["replay"]["notes"].as_array().into_iter().flatten() {
             self.replay_seq.fetch_max(n[0].as_u64().unwrap_or(0), Ordering::SeqCst);
             let (t, note) = (n[1].as_i64().unwrap_or(0), &n[2]);
@@ -622,8 +634,8 @@ impl Worker {
     fn poll_once(&self, last_resume: &mut Instant) {
         let replay = self.replay.lock().unwrap().clone();
         let r = sys::ensure_server(std::process::id(), replay.as_deref()).and_then(|_| {
-            let since = self.replay_seq.load(Ordering::SeqCst);
-            sys::send(&json!({"op": "peek", "owner": std::process::id(), "map": true, "since": since}), Duration::from_secs(60))
+            let (since, cut) = (self.replay_seq.load(Ordering::SeqCst), self.replay_cut.load(Ordering::SeqCst));
+            sys::send(&json!({"op": "peek", "owner": std::process::id(), "map": true, "since": since, "cut": cut}), Duration::from_secs(60))
         });
         match r {
             // (a replay only takes the answers of a replaying emulator, a game those of a playing one)

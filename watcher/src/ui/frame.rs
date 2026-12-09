@@ -386,7 +386,12 @@ impl App {
             order_frame.show(ui, |ui| {
                 ui.set_min_width(ui.available_width()); // the box spans the whole window, like the bar below
                 // right to left: the two buttons at the right end, the text box takes what is left
-                body_h = ui.with_layout(Layout::right_to_left(Align::Center), |ui| self.order_row(ui, ctx, fd)).inner;
+                // (a replay takes no order: its player instead, see player.rs)
+                body_h = if fd.replaying && fd.replay.is_object() {
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| self.player_row(ui, &fd.replay)).inner
+                } else {
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| self.order_row(ui, ctx, fd)).inner
+                };
             });
             order_h = Some(body_h + order_frame.total_margin().sum().y + egui::Frame::side_top_panel(&ctx.style()).inner_margin.sum().y);
         });

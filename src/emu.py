@@ -257,10 +257,20 @@ class PyBoyEmu:
     def read(self, addr, n=1):
         return bytes(self.pyboy.memory[addr:addr + n])
 
-    def save_state(self, path):
+    def save_bytes(self):
         buf = io.BytesIO()
         self.pyboy.save_state(buf)
-        Path(path).write_bytes(stamp_rtc(buf.getvalue(), self.clock.time()))
+        return stamp_rtc(buf.getvalue(), self.clock.time())
+
+    def save_state(self, path):
+        Path(path).write_bytes(self.save_bytes())
+
+    def fast(self, n):
+        """n frames as fast as the PC goes (a replay's jump): only the last one is drawn. The cartridge clock is
+        only read at a state's save or load (stamp_rtc, settle_rtc): its frames can be counted at once."""
+        if n > 0:
+            self.clock.frames += n
+            self.pyboy.tick(n, True)
 
     def load_state(self, path):
         self.load_bytes(Path(path).read_bytes())
@@ -417,11 +427,27 @@ class MgbaEmu:
         start, view = self._region(addr)
         return view[addr - start:addr - start + n].tobytes()
 
-    def save_state(self, path):
+    def save_bytes(self):
         buf = bytearray(self.core.serialize_size())
         if not self.core.serialize(buf):
             raise RuntimeError("mGBA could not save its state")
-        Path(path).write_bytes(bytes(buf))
+        return bytes(buf)
+
+    def save_state(self, path):
+        Path(path).write_bytes(self.save_bytes())
+
+    def fast(self, n):
+        """n frames as fast as the PC goes (a replay's jump): the sound made meanwhile is thrown away. The
+        console's clock is counted frame by frame (the core may read it at any moment)."""
+        clock = getattr(self, "clock", None)
+        for i in range(n):
+            if clock:
+                clock.frames += 1
+            self.session.run()
+            if i % 600 == 599 and self.sound.buffer:
+                del self.sound.buffer[:]
+        if self.sound.buffer:
+            del self.sound.buffer[:]
 
     def load_state(self, path):
         self.load_bytes(Path(path).read_bytes())

@@ -6,6 +6,8 @@ from its first frame, without keeping any picture: a screenshot is only the mome
   boot.sav            the cartridge battery as it was at the very first start (absent: none)
   NNNN.log[.gz]       session N (one run of the emulator): one line per event, gzip once closed
   NNNN-K.state.z      the states loaded during session N (K = 0: the one it starts from), zlib
+  NNNN.sav.z          the cartridge battery session N started with (zlib): a GBA state does not hold it, so a
+                      replay's jump to that session's start puts it back (replay.py)
 
 A line: "<frames since the previous line> <ms since the previous line> <code> <payload>"
   S  session start          epoch in ms: the hour the console's clock starts at (replayed as such)
@@ -15,6 +17,7 @@ A line: "<frames since the previous line> <ms since the previous line> <code> <p
   C  command received       JSON              R  its answer    JSON string
   P  screenshot taken       its file name (the picture is this frame, drawn again when replayed)
   A  autosave written       (after a crash, a session is cut after its last A: the next one starts from it)
+  R  state reloaded         (DS, every RELOAD_EVERY frames: saved and loaded again at once; see `reloaded`)
   N  note from the window   JSON: a feed line, a picture read by Claude
 
 An emulator is deterministic: the same state and the same inputs on the same frames give the same game. Games with
@@ -30,6 +33,7 @@ import zlib
 from pathlib import Path
 
 VERSION = 1
+RELOAD_EVERY = 18000   # (DS: frames between two reloads, 5 minutes)
 
 
 def folder(states):
@@ -117,6 +121,8 @@ class Journal:
         # (the session's hour: the one the console's clock was started at, so a replay starts it at the same)
         self.frame, self.keys, self.at, self.t0 = 0, 0, (0, 0), float(epoch or time.time())
         self.f = open(self.dir / f"{self.n:04d}.log", "a", encoding="utf-8", newline="\n")
+        if battery is not None and Path(battery).exists():
+            (self.dir / f"{self.n:04d}.sav.z").write_bytes(zlib.compress(Path(battery).read_bytes(), 6))
         self.event("S", str(int(self.t0 * 1000)))
         if autosave.exists():
             self.state_loaded(autosave.read_bytes())
@@ -135,7 +141,7 @@ class Journal:
             kept = "\n".join(lines[:last + 1])
             if last < 0:
                 p.unlink()
-                for z in self.dir.glob(p.name[:4] + "-*.state.z"):
+                for z in [*self.dir.glob(p.name[:4] + "-*.state.z"), *self.dir.glob(p.name[:4] + ".sav.z")]:
                     z.unlink()
                 continue
             (p.parent / (p.name + ".gz")).write_bytes(gzip.compress((kept + "\n").encode("utf-8"), 9))
@@ -157,6 +163,13 @@ class Journal:
         (self.dir / name).write_bytes(zlib.compress(data, 6))
         self.keys += 1
         self.event("K", name)
+
+    def reloaded(self, emu):
+        """DS: the state saved and loaded again at once, here and when replayed. melonDS's recompiler starts again
+        after a load: a game continued from a load does not run exactly as one that was not stopped. A replay's
+        jumps start from these points (their keyframes), where the recording itself went through a load."""
+        emu.load_bytes(emu.save_bytes())
+        self.event("R")
 
     def autosaved(self):
         self.event("A")
@@ -183,3 +196,11 @@ class Journal:
 
 def state_bytes(d, name):
     return zlib.decompress((Path(d) / name).read_bytes())
+
+
+def session_battery(d, n):
+    """The cartridge battery session n started with (None: not kept, a recording made before 1.3.0)."""
+    try:
+        return zlib.decompress((Path(d) / f"{n:04d}.sav.z").read_bytes())
+    except (OSError, zlib.error):
+        return None

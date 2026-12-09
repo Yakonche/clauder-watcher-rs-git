@@ -642,3 +642,16 @@ def hide_foes(st):
     elif st.get("enemy"):
         st["enemy"] = {k: st["enemy"][k] for k in FOE_SEEN if k in st["enemy"]}
     return st
+
+
+def process_alive(pid):
+    """Windows: is this process still running? (OpenProcess + GetExitCodeProcess == STILL_ACTIVE)"""
+    import ctypes
+    k32 = ctypes.windll.kernel32
+    h = k32.OpenProcess(0x1000, False, pid)  # PROCESS_QUERY_LIMITED_INFORMATION
+    if not h:
+        return False
+    code = ctypes.c_ulong()
+    ok = k32.GetExitCodeProcess(h, ctypes.byref(code))
+    k32.CloseHandle(h)
+    return bool(ok) and code.value == 259

@@ -3,6 +3,7 @@
 The window (ClaudePokemon.exe, Rust, watcher\\) runs it for everything that touches the games:
   --server ...      the emulator server (server.py), started by the window or by play.py
                     (--replay GAME: plays that game's recording again, states\\GAME\\replay\\)
+  --replay-index GAME --owner PID   a recording's keyframes for the replay's jumps (replay.py), started by the replay
   --play OP ...     one game command (play.py), what the agents' ./g runs
   --prepare GAME    writes agent\\GAME\\ (CLAUDE.md from data\\agent_template.md, memoire.md, ./g)
   --games           the game menu as JSON (titles, ROM present, where each game stands)
@@ -40,6 +41,10 @@ def main():
     if args[:1] == ["--server"]:
         import server
         server.serve()
+        return
+    if args[:1] == ["--replay-index"]:
+        import replay
+        replay.index_main(args[1:])
         return
     if args[:1] == ["--play"]:
         import play
