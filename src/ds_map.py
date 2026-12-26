@@ -36,8 +36,8 @@ def ds_full_map(reader, ident, grid, me, objects, dest, exits, space, photo=None
     not loaded is a space (colour 0, label "hors carte").
     ident: what the map's tiles depend on besides grid (the map), for the cache; dest(x, y): where a 'D' leads (a
     name); objects: map_objects() ('N' in the rows); exits: {"nord" / "sud" / "ouest" / "est": place};
-    space: a DS_SPACES key; photo: {(x, y): 0xRRGGBB} the tiles' real colours where known (ds_photo: seen on the
-    top screen), over the plain ones. Also "player_icon": reader.player_icon(), the PNG of the player's head (None
+    space: a DS_SPACES key; photo: {(x, y): 0xRRGGBB} the tiles' real colours where known (ds_ground: drawn from the
+    ROM; ds_photo: seen on the top screen), over the plain ones. Also "player_icon": reader.player_icon(), the PNG of the player's head (None
     unknown)."""
     if not grid or me not in grid:   # (server.map_view puts '@' at the player's x, y: his row must be a whole one)
         return None
@@ -66,7 +66,8 @@ def ds_full_map(reader, ident, grid, me, objects, dest, exits, space, photo=None
         for (x, y), rgb in photo.items():
             if x0 <= x <= x1 and y0 <= y <= y1 and rows[y - y0][x - x0] != " ":
                 colours[y - y0][x - x0] = rgb
-        photo_gaps(photo, colours, rows, x0, y0)
+        if any(p not in photo for p in grid):
+            photo_gaps(photo, colours, rows, x0, y0)
     return {**{k: v for k, v in base.items() if k != "box"}, "rows": rows, "colors": colours, "objects": shown,
             "exits": exits, "player_icon": icon}
 

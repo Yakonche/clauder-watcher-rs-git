@@ -746,6 +746,7 @@ dependencies = [
  "chrono",
  "eframe",
  "gilrs",
+ "hqx",
  "image",
  "raw-window-handle",
  "regex",
@@ -757,6 +758,7 @@ dependencies = [
  "uuid",
  "windows-sys 0.59.0",
  "winresource",
+ "xbrz-rs",
 ]
 
 [[package]]
@@ -1909,6 +1911,12 @@ name = "hexf-parse"
 version = "0.2.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "dfa686283ad6dd069f105e5ab091b04c62850d3e4cf5d67debad1933f55023df"
+
+[[package]]
+name = "hqx"
+version = "0.1.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "62e432f82a709fa7710780113a33ee71da394b237ead3f1a1ee6df7d43193880"
 
 [[package]]
 name = "iana-time-zone"
@@ -5037,6 +5045,17 @@ name = "x11rb-protocol"
 version = "0.13.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ea6fc2961e4ef194dcbfe56bb845534d0dc8098940c7e5c012a258bfec6701bd"
+
+[[package]]
+name = "xbrz-rs"
+version = "0.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "52ecef5cd352fafb429bf4ef0f4f594395bf85bf87523de1b6bc2e3827e0f385"
+dependencies = [
+ "bytemuck",
+ "parking_lot",
+ "rayon",
+]
 
 [[package]]
 name = "xcursor"

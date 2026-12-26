@@ -9,13 +9,14 @@ HERE = Path(SPECPATH)
 ROOT = HERE.parent
 datas, binaries, hidden = [], [], []
 # packages that load parts of themselves dynamically (PyBoy's Cython modules, libretro.py drivers,
-# PortAudio's DLL, resvg's Rust module for the drawn box art, truststore for HTTPS with the Windows certificates)
-for pkg in ("pyboy", "libretro", "sounddevice", "_sounddevice_data", "resvg_py", "truststore"):
+# PortAudio's DLL, resvg's Rust module for the drawn box art, truststore for HTTPS with the Windows certificates, moderngl for a DS's
+# 3D graphics drawn by the graphics card)
+for pkg in ("pyboy", "libretro", "sounddevice", "_sounddevice_data", "resvg_py", "truststore", "moderngl", "glcontext"):
     d, b, h = collect_all(pkg)
     datas += d
     binaries += b
     hidden += h
-hidden += ["server", "replay", "journal", "play", "games", "emu", "ram", "ram3", "audio", "icons", "game_options", "pokedex", "forms", "boxes", "boxmon", "blender", "poffin", "voltorb", "contest", "dig", "damage", "damage12", "damage_ds", "fiche", "agent", "mapart", "covers", "yaml",
+hidden += ["server", "replay", "journal", "play", "games", "emu", "gl_video", "ram", "ram3", "audio", "icons", "game_options", "pokedex", "forms", "boxes", "boxmon", "blender", "poffin", "voltorb", "contest", "dig", "damage", "damage12", "damage_ds", "fiche", "agent", "mapart", "covers", "yaml",
            "icons_shiny3", "icons_shiny4", "icons_shiny5"]   # (icons.SHINY_MODULES: imported by name)
 # PyBoy ships the C sources of its compiled modules (~100 MB): not needed to run
 datas = [(src, dest) for src, dest in datas if not src.endswith((".c", ".h", ".pxd", ".pyx"))]

@@ -403,10 +403,10 @@ def see_light(r, ph, key):
         ph.lights[key] = pack(got)
 
 
-def photograph(r, key, objects, me):
+def photograph(r, key, objects, me, take=True):
     """A photo for map `key` when the picture is the map seen by its camera: walking or standing, the camera of LAG
     frames ago (`track`), not jumped for SETTLE frames, no script, text box, battle, signboard or menu. objects:
-    (x, z) of the map's characters. At most one every EVERY seconds."""
+    (x, z) of the map's characters. At most one every EVERY seconds. take=False: only the light of now is read."""
     ph = r.__dict__.setdefault("_photos", Photos(r.name))
     now = time.time()
     if now - ph.last < EVERY:
@@ -423,6 +423,9 @@ def photograph(r, key, objects, me):
         return ph
     cam = ph.hist[-1 - LAG]
     see_light(r, ph, key)
+    if not take:
+        ph.last = now
+        return ph
     if not r.on_map() or r.busy() or (hasattr(r, "signpost") and r.signpost() is not None):
         return ph
     try:

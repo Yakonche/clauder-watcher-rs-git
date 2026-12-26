@@ -482,7 +482,7 @@ class NdsEmu(MgbaEmu):
         "melonds_show_sensor_reading": "disabled",
     }
 
-    def __init__(self, name, window=False, rom=None, clock=None):
+    def __init__(self, name, window=False, rom=None, clock=None, gl=False):
         from libretro import SessionBuilder
         from libretro.api.input import JoypadState
         from libretro.api.input.pointer import Pointer, PointerState
@@ -515,11 +515,16 @@ class NdsEmu(MgbaEmu):
                  **{f"melonds_start_time_absolute_{k}": str(v) for k, v in
                     (("year", t.tm_year), ("month", t.tm_mon), ("day", t.tm_mday), ("hour", t.tm_hour),
                      ("minute", t.tm_min), ("second", t.tm_sec))}}
+        # `gl`: the 3D graphics drawn by the graphics card, at `scale` times the console's size (the owner's
+        # display setting); without it, or without a card that can, by the core itself. The same game either way:
+        # the memory stays the same to the byte (checked on Platinum and White), so do the states and the replays
+        self.gl, self.scale, self.count, self._read = self.open_gl() if gl else None, 1, 0, (-1, None)
         builder = (SessionBuilder.defaults(str(self.CORE)).with_content(str(self.rom))
                    .with_paths(ExplicitPathDriver(corepath=str(self.CORE), system=str(self.CORE.parent / "system"),
                                                   assets=str(self.save_dir), save=str(self.save_dir), playlist=str(self.save_dir)))
-                   .with_options({**self.OPTIONS, **start, "melonds_firmware_language": lang})
-                   .with_video(ArrayVideoDriver()).with_input(IterableInputDriver(inputs))
+                   .with_options({**self.OPTIONS, **(self.GL_OPTIONS if self.gl else {}), **start,
+                                  "melonds_firmware_language": lang})
+                   .with_video(self.gl or ArrayVideoDriver()).with_input(IterableInputDriver(inputs))
                    .with_audio(self.sound).with_log(None))
         self.session = builder.build()
         self.session.__enter__()
@@ -540,6 +545,80 @@ class NdsEmu(MgbaEmu):
                 self.regions.append((d.start, d.start + d.len, np.frombuffer(buf, np.uint8)))
         self._frame = np.zeros((384, 256, 3), np.uint8)
 
+    # "opengl", not "compute": the latter's memory drifts from the software renderer's, a replay would too
+    GL_OPTIONS = {"melonds_render_mode": "opengl", "melonds_opengl_resolution": "3",
+                  "melonds_opengl_better_polygons": "enabled", "melonds_opengl_filtering": "nearest"}
+
+    @staticmethod
+    def open_gl():
+        """The video driver of the OpenGL renderer, or None (no such graphics card, or `"gl": false` in dev.json)."""
+        if not games._CFG.get("gl", True):
+            return None
+        try:
+            import gl_video
+            return gl_video.GlVideo()
+        except Exception as e:  # noqa: BLE001  (no OpenGL 3.3: the core draws by itself, at the console's size)
+            print(f"gl: {e!r}", flush=True)
+            return None
+
+    def set_scale(self, n):
+        """3D graphics at n times the console's size from the next frame on (1 = the console's own). The renderer
+        itself never changes while the game runs: the core stops for good when it does."""
+        n = min(max(int(n), 1), games.HD_MAX)
+        if self.gl and n != self.scale:
+            old, self.scale = self.drawn, n
+            if self.drawn == old:
+                return n
+            opts = self.session.options
+            opts._variables[b"melonds_opengl_resolution"] = str(self.drawn).encode()
+            opts._variables_dirty = True
+        return self.scale
+
+    @property
+    def drawn(self):
+        """The size the graphics card really draws at: 3 for 1, the console's pixels being then its middle ones. The
+        cracks between the pieces of a scenery are one pixel wide at any size and are filled (gl_video.CRACK): at 1
+        a sprite's own one-pixel holes would be filled as well."""
+        return 3 if self.scale == 1 else self.scale
+
+    def tick(self, n=1):
+        self.count += n
+        return super().tick(n)
+
+    def fast(self, n):
+        self.count += n
+        super().fast(n)
+
+    def picture(self):
+        """The two screens for the window: `scale` times 256x384."""
+        px = self.raw()
+        k = px.shape[1] // 256
+        return px[k // 2::k, k // 2::k] if self.scale == 1 and k > 1 else px
+
+    def raw(self):
+        """The two screens as the graphics card drew them (`drawn` times 256x384), read once a frame."""
+        if not self.gl:
+            return super().frame()
+        if self._read[0] != self.count:
+            px = self.gl.read()
+            if px is None:
+                return self._frame
+            self._read = (self.count, px)
+        return self._read[1]
+
+    def frame(self):
+        """The two screens at the console's size, in the colours the core's own renderer gives (6 bits a channel,
+        the two high ones repeated in the low ones): a pixel is the mean of the four in the middle of its square."""
+        if not self.gl:
+            return super().frame()
+        px = self.raw()
+        k = px.shape[1] // 256
+        if k > 1:
+            a, b = (k - 1) // 2, k // 2
+            s = px[a::k, a::k].astype(np.uint16) + px[a::k, b::k] + px[b::k, a::k] + px[b::k, b::k]
+            px = (s >> 2).astype(np.uint8)
+        return px | (px >> 6)
+
     def touch(self, x, y):
         """The stylus down on (or moved to) the bottom screen's pixel (x, y). Pointer coordinates span the whole
         picture (-0x7FFF..0x7FFF), of which the bottom screen is the lower half."""
@@ -554,12 +633,19 @@ class NdsEmu(MgbaEmu):
             tmp = self.battery.with_suffix(".tmp")
             tmp.write_bytes(bytes(self.sram))
             os.replace(tmp, self.battery)
+        if self.gl:
+            self.gl.leave()
         self.session.__exit__(None, None, None)
+        if self.gl:
+            self.gl.close()
 
 
-def create(name, window=False, rom=None, clock=None):
+def create(name, window=False, rom=None, clock=None, gl=False):
     """rom: another copy of the game's ROM to run (a replay runs a copy, with the battery of the recording).
-    clock: the hour (epoch) the console starts at; None = now."""
+    clock: the hour (epoch) the console starts at; None = now. gl: a DS's 3D graphics drawn by the graphics card, for
+    the window that shows them (NdsEmu.set_scale)."""
+    if gl and games.GAMES[name]["platform"] == "nds":
+        return NdsEmu(name, window, rom, clock, gl=True)
     kind = {"gba": MgbaEmu, "nds": NdsEmu}.get(games.GAMES[name]["platform"], PyBoyEmu)
     return kind(name, window, rom, clock)
 

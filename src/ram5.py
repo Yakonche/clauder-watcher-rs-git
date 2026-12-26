@@ -29,7 +29,7 @@ import time
 
 import numpy as np
 
-import ds_photo
+import ds_ground
 import games
 import lang
 import ram
@@ -1385,14 +1385,28 @@ class Gen5Reader(MainSeriesDS):
             self._exits = (key, ram4.matrix_exits(width, height, zones, start, name)
                            if zones and width * height > 1 and 0 <= start < len(zones) else {})
         objects = self.map_objects()
-        # (the photographed colours: an outdoor matrix's zones share its coordinates, a room's matrix is its own)
+        # (the tiles' real colours; ds_photo's name of the map: an outdoor matrix's zones share its coordinates, a
+        # room's matrix is its own)
         key = f"m{z[0]}" if width * height > 1 else f"m{z[0]}-{zone}"
         try:
-            photo = ds_photo.photograph(self, key, [(o["x"], o["y"]) for o in objects], me).colours(key)
-        except Exception:  # noqa: BLE001  (a photo must never lose the map)
+            photo = ds_ground.map_colours(self, key, self.ground_cells(m, zone, grid), objects, me)
+        except Exception:  # noqa: BLE001  (its colours must never lose the map)
             photo = {}
         return ram4.ds_full_map(self, (zone, here), grid, me, objects, dest, self._exits[1],
                                 self.world.zone_space(here if here >= 0 else zone), photo)
+
+    def ground_cells(self, m, zone, grid):
+        """ds_ground's pieces under the tiles of `grid` in the matrix m (`World.matrix`): {(column, row): (files, area,
+        season)}; a piece's area is its own zone's, else the zone's given."""
+        width, height, files, zones = m
+
+        def area(k):
+            z = zones[k] if zones and zones[k] < 0xFFFF else zone
+            return struct.unpack_from("<H", self.world.zones, self.world.ZONE * z + 2)[0]
+        cells = ds_ground.round_about({(x // 32, z // 32) for x, z in grid}, width, height,
+                                      lambda k: files[k] if files[k] < 0xFFFF else None)
+        now = ds_ground.season(self, struct.unpack_from("<H", self.world.zones, self.world.ZONE * zone + 2)[0])
+        return {(i, j): (around, area(j * width + i), now) for (i, j), around in cells.items()}
 
     def grid(self, rx=7, rz=5):
         """The tiles around the player, one line per row (north first)."""

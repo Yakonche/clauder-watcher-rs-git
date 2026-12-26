@@ -169,8 +169,8 @@ impl App {
         };
         if let (true, Some((shot, caption)), Some(p)) = (t > 0.0, self.bubble.clone(), at) {
             if let Some((tex, [w, h])) = self.shot_tex(ctx, &shot) {
-                // whole pixels: x2 for a GBA screen, x3 for a Game Boy one; grows a little as it appears
-                let k = if w >= 240 { 2.0 } else { 3.0 } * (0.88 + 0.12 * t);
+                // the same width for every console (the two DS screens would fill the window at x2); grows a little as it appears
+                let k = BUBBLE_W / w as f32 * (0.88 + 0.12 * t);
                 let pic = vec2(w as f32 * k, h as f32 * k);
                 let cap_h = if caption.is_empty() { 0.0 } else { 24.0 };
                 let size = pic + vec2(16.0, 16.0 + cap_h);
@@ -255,14 +255,19 @@ impl App {
         if self.shots.get(path).is_none_or(|(d, _)| *d != date) {
             let tex = image::open(path).ok().map(|i| i.to_rgba8()).map(|img| {
                 let size = [img.width() as usize, img.height() as usize];
-                let ci = egui::ColorImage::from_rgba_unmultiplied(size, img.as_raw());
-                (ctx.load_texture(format!("save-{path}"), ci, TextureOptions::NEAREST), size)
+                // enlarged in whole pixels first, smoothed when drawn: sharp at BUBBLE_W, which is no whole multiple
+                let big = image::imageops::resize(&img, img.width() * 4, img.height() * 4, image::imageops::FilterType::Nearest);
+                let ci = egui::ColorImage::from_rgba_unmultiplied([size[0] * 4, size[1] * 4], big.as_raw());
+                (ctx.load_texture(format!("save-{path}"), ci, TextureOptions::LINEAR), size)
             });
             self.shots.insert(path.to_string(), (date, tex));
         }
         self.shots.get(path).and_then(|(_, t)| t.as_ref()).map(|(t, s)| (t.id(), *s))
     }
 }
+
+/// Width of the hover bubble's picture (Game Boy, GBA and DS alike), in points.
+const BUBBLE_W: f32 = 360.0;
 
 /// One list of the "Modèle / Effort" tab: what it sets, its rows (value, label, note), the current value, its title
 /// and help line.

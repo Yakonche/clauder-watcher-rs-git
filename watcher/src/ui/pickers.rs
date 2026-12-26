@@ -2,17 +2,6 @@
 
 use super::*;
 
-/// Display filters of the game screen (setting `look`): (name, label, note, English label, English note). Only
-/// what the owner sees: the agent's screenshots stay sharp, in the game's own colours.
-const LOOKS: [(&str, &str, &str, &str, &str); 6] = [
-    ("net", "net", "pixels exacts, tels que le jeu les envoie", "sharp", "exact pixels, as the game sends them"),
-    ("lisse", "lissé", "pixels fondus entre eux (moins d'escaliers, plus flou)", "smooth", "pixels blended together (fewer jaggies, blurrier)"),
-    ("grille", "grille LCD", "la grille noire entre les pixels d'un écran de console", "LCD grid", "the black grid between a console screen's pixels"),
-    ("lignes", "lignes", "lignes sombres horizontales, comme sur une télé", "scanlines", "dark horizontal lines, as on a TV"),
-    ("lcd", "couleurs d'époque", "couleurs plus douces et plus sombres, comme l'écran de la GBA / GBC", "period colours", "softer, darker colours, like the GBA / GBC screen"),
-    ("lcd-grille", "couleurs d'époque + grille", "les deux : le plus proche d'une vraie console", "period colours + grid", "both: the closest to a real console"),
-];
-
 /// The Game Boy palettes' English names (the engine's labels are French: games.DMG_PALETTES).
 const PALETTES_EN: [(&str, &str); 17] = [
     ("gbc", "Game Boy Color: the game's colours"),
@@ -43,7 +32,7 @@ impl App {
                 .chain(EFFORTS)
                 .map(|e| (e.to_string(), e.to_string(), effort_note(e).to_string()))
                 .collect(),
-            Pick::Look => LOOKS.iter().map(|(v, l, n, le, ne)| (v.to_string(), tr(l, le).to_string(), tr(n, ne).to_string())).collect(),
+            Pick::Look => looks::LOOKS.iter().map(|(v, l, n, le, ne)| (v.to_string(), tr(l, le).to_string(), tr(n, ne).to_string())).collect(),
             Pick::Palette => self.dash.lock().unwrap().game["palettes"]
                 .as_array()
                 .into_iter()
@@ -177,6 +166,8 @@ impl App {
         let cur = self.picker_current(p);
         self.picker_hl = self.picker_rows(p).iter().position(|r| r.0 == cur).unwrap_or(0);
         self.picker = Some(p);
+        self.samples = None;
+        self.picker_new = true;
     }
 
     /// F4 / F5 / F9: a list to choose from (arrows + Entrée, or a click; Échap or the same key closes it).
@@ -192,10 +183,12 @@ impl App {
             Pick::Look => Key::F6,
             Pick::Palette => Key::Escape,
         };
+        // (not the press of its own key that has just opened it, in this very frame)
+        let opened = std::mem::take(&mut self.picker_new);
         let (mut close, up, down, enter) = ctx.input(|i| {
             let any = |keys: &[Key]| keys.iter().any(|k| i.key_pressed(*k));
             (
-                any(&[Key::Escape, own_key]),
+                !opened && any(&[Key::Escape, own_key]),
                 any(&[Key::ArrowUp, Key::Z, Key::W]),
                 any(&[Key::ArrowDown, Key::S]),
                 i.key_pressed(Key::Enter),

@@ -351,7 +351,8 @@ def server_port():
 # width, height) then RGB pixels (up to the GBA's 240x160). A named Windows mapping: no file, no socket.
 FRAME_TAG = _CFG.get("frame_tag", "claude_gameboy_frame")
 FRAME_HEADER = struct.Struct("<IIHH")
-FRAME_SIZE = FRAME_HEADER.size + 256 * 384 * 3  # the biggest picture: a DS's two screens, one over the other
+HD_MAX = 6  # a DS's 3D graphics, at most this many times the console's size (emu.NdsEmu.set_scale; sys.rs HD_MAX)
+FRAME_SIZE = FRAME_HEADER.size + 256 * 384 * 3 * HD_MAX ** 2  # the biggest picture: a DS's two screens, one over the other
 GB_FPS = 4194304 / 70224  # 59.73 frames per second on real hardware (GBA: 16777216 / 280896, the same)
 
 

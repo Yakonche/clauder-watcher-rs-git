@@ -29,6 +29,20 @@ pub fn mono(design: f32) -> FontId {
     FontId::new(px(design), FontFamily::Monospace)
 }
 
+/// A small button's word with a capital first letter ("grand" → "Grand"); a sign stays as it is.
+pub fn capital(word: &str) -> String {
+    let mut c = word.chars();
+    c.next().map(|f| f.to_uppercase().chain(c).collect()).unwrap_or_default()
+}
+
+/// The middle of a small button's word, from the top of its line: its capitals' (`caps`, their ink) for a word in
+/// letters, so that a row of buttons stands on one line whatever their letters ("perso", its p hanging, was drawn
+/// higher than "normal"); a sign's or a Japanese word's own ink.
+pub fn word_middle(word: &str, ink: egui::Rect, caps: egui::Rect) -> f32 {
+    let letters = word.chars().any(|c| c.is_alphanumeric() && c < '\u{250}');
+    if letters || !ink.is_positive() { caps.center().y } else { ink.center().y }
+}
+
 pub fn dir() -> PathBuf {
     let d = sys::root().join("fonts");
     let _ = std::fs::create_dir_all(&d);
@@ -265,4 +279,27 @@ pub fn install(ctx: &egui::Context, text: Option<(&Path, u32)>) -> String {
     fonts.families.insert(FontFamily::Name("bold".into()), chain(&[if has_bold { "ui-bold" } else { "ui" }], &prop_base));
     ctx.set_fonts(fonts);
     used
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn capitals() {
+        assert_eq!(["normal", "écran", "EN", "×", ""].map(capital), ["Normal", "Écran", "EN", "×", ""]);
+    }
+
+    #[test]
+    fn words_of_a_row_stand_on_one_line() {
+        let ink = |top: f32, bottom: f32| egui::Rect::from_min_max(egui::pos2(0.0, top), egui::pos2(20.0, bottom));
+        let caps = ink(4.0, 14.0);
+        // ("perso" hangs lower, "normal" does not, "É" is higher: the same line for all)
+        for (word, i) in [("perso", ink(7.0, 17.0)), ("normal", ink(4.0, 14.0)), ("Équipe", ink(1.0, 17.0)), ("x2", ink(5.0, 14.0))] {
+            assert_eq!(word_middle(word, i, caps), 9.0, "{word}");
+        }
+        assert_eq!(word_middle("▶", ink(6.0, 16.0), caps), 11.0);
+        assert_eq!(word_middle("にほんご", ink(3.0, 17.0), caps), 10.0);
+        assert_eq!(word_middle(" ", egui::Rect::NOTHING, caps), 9.0);
+    }
 }

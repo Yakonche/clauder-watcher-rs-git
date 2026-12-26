@@ -20,7 +20,7 @@ must not read it: the window passes `claudeMdExcludes` for this file (keep it th
 |---|---|
 | `ClaudePokemon.exe` | the window (Rust, eframe/egui 0.31, built from `watcher/`) |
 | `watcher/src/main.rs` | entry: panic hook → `runtime/watch.log`, kill-on-close job, viewport (maximized, or off screen in snapshot mode) |
-| `watcher/src/ui/` | `App` (`mod.rs`: state, types, core; `frame.rs`: `update` as a sequence of panel methods (header, key bar, order box, team, middle column, screen, map, feed, overlays); `menu.rs` games menu and covers; `feed.rs`; `input.rs` keys and controller; `pickers.rs` F4/F5/F9; `editor.rs` F1; `font_menu.rs` F12; `bag.rs`; `agent_panel.rs` usage; `lightbox.rs` screenshots; `player.rs` replay player bar; `widgets.rs`; `snapshot.rs` test mode). Children use `use super::*;` and `pub(super)` |
+| `watcher/src/ui/` | `App` (`mod.rs`: state, types, core; `frame.rs`: `update` as a sequence of panel methods (header, key bar, order box, the boxes' contents, overlays); `layout.rs` + `panes.rs` where the boxes go, moved / resized / hidden (Shift+F6); `stream.rs` (threads: engine's pictures → ready ones with their time), `flow.rs` (pictures made between two), `filters.rs`, `screen.rs` the game's picture; `looks.rs` F6; `menu.rs` games menu and covers; `feed.rs`; `input.rs` keys and controller; `pickers.rs` F4/F5/F9; `editor.rs` F1; `font_menu.rs` F12; `bag.rs`; `agent_panel.rs` usage; `lightbox.rs` screenshots; `player.rs` replay player bar; `widgets.rs`; `snapshot.rs` test mode). Children use `use super::*;` and `pub(super)` |
 | `watcher/src/shots.rs` | save a feed screenshot: `rfd` dialog owned by the window (on a thread), last folder in watch-state `shot_dir` |
 | `watcher/src/worker.rs` | agent loop (`claude -p` per step in `agent/<game>/`, stream-json → feed), engine polling (`peek`), commands (`/auto /game /stop /now /model /effort /ordres /oublie` or an order), immediate orders (`order_now`: `taskkill /T` on the step, `abort` op, then `claude -p --resume <same session>`; a resume failing in < 15 s runs the order fresh), `set_model` / `set_effort` / `set_speed`, `model_label`, `models`, toggles (F7 sound, F6 display, F10 team language); settings `volume` (0..100, header slider, synced each peek) and `pad_resume_s` (30 s, 0 = never; `pad_timer` in `poll_game`) |
 | `watcher/src/sys.rs` | project root, `runtime/`, `dev.json`, engine process (`ensure_server`, detached + breakaway), TCP JSON `send`, shared-memory frames, job object, `claude.exe` lookup |
@@ -34,7 +34,7 @@ must not read it: the window passes `claudeMdExcludes` for this file (keep it th
 | `engine/ClaudePokemonEngine.exe` | the engine (PyInstaller one-folder of `src/`, console exe started without a window) |
 | `src/claude_pokemon.py` | entry: `--server`, `--play OP…` (the agents' `./g`), `--prepare GAME` (writes `agent/<game>/`, prints its path), `--games` (menu JSON), `--covers`, `--selftest` |
 | `src/games.py` | profiles (`GAMES`: 43 games, `_gb` / `_gba` / `_nds`), `ROOT` (folder above `engine/` or `src/`), `RUNTIME`, current game (`runtime/game.txt`), ROM identification (`identify`, `rom_path`: SHA-1 first, else the header of a ROM no profile claims by hash), GB/GBA symbols (`sym_file`, aliases, Gen 3 `ram_shift` / `sym_fix` / `funcs_extra`), map names, port + frame constants (`dev.json` override) |
-| `src/emu.py` | `PyBoyEmu` (GB/GBC), `MgbaEmu` (GBA, mGBA libretro core via libretro.py), `NdsEmu` (DS, melonDS DS core) |
+| `src/emu.py` | `PyBoyEmu` (GB/GBC), `MgbaEmu` (GBA, mGBA libretro core via libretro.py), `NdsEmu` (DS, melonDS DS core); `src/gl_video.py` = the DS core's windowless OpenGL video driver (moderngl) |
 | `src/ram.py` (+ `ram_base.py`, `ram_gen1.py`, `ram_gen2.py`), `ram3.py` (+ `ram3_*.py` mixins, `ram3_layouts.py`) | `Gen1Reader`, `Gen2Reader` (charset per language: `charset(name)`); `Gen3Reader` (Ruby/Sapphire `rs`, Emerald, FireRed/LeafGreen `frlg`; any language): the class in `ram3.py` combines the mixins (map, text, menus, bag, fly, dex, boxes). Each facade module re-exports every name used elsewhere |
 | `src/ram4.py` (+ `ram4_field/menus/battle/storage.py` mixins), `ds_common.py`, `ds_boxes.py`, `ds_map.py`, `ds_dex.py`, `ds_layouts.py`, `ram5.py`, `play4.py`, `rom4.py`, `rom5.py` | Gen 4 / Gen 5 readers (`MainSeriesDS` base), shared DS helpers and structure layouts, DS play logic (touch, menus, goto), ROM files (narc) |
 | `src/ram_pmd.py` (+ `pmd_common.py`, `pmd_sky.py`, `pmd_red*.py`, `pmd_layouts.py`) | Mystery Dungeon readers (`RedReader`, `SkyReader`, declared in `ram_pmd` itself: boxes.py tests their `__module__`) and commands |
@@ -44,7 +44,9 @@ must not read it: the window passes `claudeMdExcludes` for this file (keep it th
 | `src/play.py` | client: starts the server if needed, sends one JSON command, prints a compact state (`play.fmt`) |
 | `src/balls.py`, `legends.py`, `journal.py`, `pokedex.py`, `boxes.py`, `boxmon.py`, `fiche.py`, `damage*.py` | ball choice, event legendaries, recording, Pokédex, PC boxes, box stats, the agent's sheets (IVs, EVs), damage bounds |
 | `src/blender.py`, `poffin.py`, `voltorb.py`, `contest.py`, `dig.py` | engine-played mini-games |
-| `src/ds_photo.py` | DS minimap's real tile colours, photographed from the top screen with the live camera (Gen 4 and 5) |
+| `src/ds_ground.py` | DS minimap's real tile colours, drawn from the ROM: a map piece's 3D model, textures, buildings (Gen 4 and 5) |
+| `src/ds_model.py` | Reads the DS 3D files (NSBMD / NSBTX: models, all texture formats) and draws them with numpy |
+| `src/ds_photo.py` | The light of the hour on the DS maps, and the colours photographed from the top screen (only for pieces `ds_ground` cannot draw) |
 | `src/mapart.py` | minimap colours (Gen 3: metatiles from the ROM tilesets, LZ77; Gen 1: cell identity → plausible colours) and French cell labels (pret metatile behaviours) |
 | `src/covers.py` | menu box art: for a ROM without `rom/<name>.png/.jpg/.jpeg`, Haiku (web search) picks from real libretro-thumbnails names (GitHub tree API, `Named_Boxarts` lists cached 30 days, incl. .nds) or other links; else Claude draws an SVG rendered by resvg_py. 512 px high PNG. `runtime/covers.log`, retry memo `covers.json`, lock `covers.lock`. HTTPS via truststore (Python's bundle misses GitHub API's issuer) |
 | `src/icons.py`, `item_icons.py` | Pokémon icons from each ROM into `data/icons/<game>/<dex>.png` (built once at server start), FR/EN species names from `data/gen3/species.json`; item icons |
@@ -217,7 +219,8 @@ must not read it: the window passes `claudeMdExcludes` for this file (keep it th
   parent's cursor up: boxes drew over each other). Toggles sit on the panels' top edge. The Partie box fills its column
   (`set_min_size`); controls too wide for a box are left out.
 - Game menu over a game: red cross / Escape go back (not at start). Picking a game (launch or F8) turns auto on (not in
-  snapshot mode). `_OPEN=games`. `toggles` centre each word on its ink, box sized from the capitals' ink.
+  snapshot mode). `_OPEN=games`. `toggles` / `chip` (widgets, dex, options): box and words centred on the capitals' ink
+  (`fonts::word_middle`; each word on its own ink put "perso" higher than "normal"), first letter capital (`fonts::capital`).
 - Font rows: egui puts the whole line gap under the text. fonts.rs `centre_shift` computes from font metrics
   (ttf_parser: cap height, g/p/y depth, line gap) an em shift centring capitals-top..half-descenders, applied as
   `tweak.y_offset_factor` to "mono" and "mono-default" (same em, shared baseline); 0 for Cascadia Mono. Ink-centred
@@ -241,7 +244,7 @@ must not read it: the window passes `claudeMdExcludes` for this file (keep it th
   up.
 - Every overlay (F1 editor, pickers, controller, fonts, enlarged screenshot, game menu over a game) has the red close
   cross at its top right, level with its title (`close_cross`).
-- Keys: F1 instructions editor, F2 auto, F4 model, F5 effort, F6 display, F7 sound, F8 game menu, F9 speed, F10 team
+- Keys: F1 instructions editor, F2 auto, F4 model, F5 effort, F6 display, Shift+F6 window layout, F7 sound, F8 game menu, F9 speed, F10 team
   language, F11 fullscreen (whatever is open), Shift+F11 screen alone, F12 font.
 - F4 models: `usage::models()` (GET /v1/models) answers 401 while the Claude Code login is expired (renewed when an
   agent runs): the worker retries every 30 s. Listed by family (fable, opus, sonnet, haiku): alias first (newest), then
@@ -266,7 +269,15 @@ must not read it: the window passes `claudeMdExcludes` for this file (keep it th
   relecture de : ..." (`App::window_title`, `ViewportCommand::Title` only on change, `Worker::replay_name`, names via
   `worker::title_of`). Keys on `picked`, not on the menu (a recording started from the menu leaves neither). The header
   does not name the game.
-- `screen_size` normal | grand | seul (`App.solo`, Shift+F11; no stylus, no filters); grand = usage and map boxes side
+- Window layout (`layout.rs`, `panes.rs`): `Node` = tree of rows / columns with shares, over `Pane`s feed, screen, screen2
+  (a DS's touch screen when apart), agent, map, party. `screen_size` normal | grand = trees made for the window's size
+  (`preset`); the first box moved or divider dragged turns it into `perso`, kept in `layout`. `hidden` = names of the
+  boxes not shown (they keep their place in the tree; all hidden: a line says how to bring them back), `ds_screens` both | split | top | bottom. Title
+  dragged = move (edge of a box: beside it; middle: swap; edge of the window: that whole side), right click on a title =
+  hide / layout window, the room between two boxes = resize (`Pane::min`). Changes slide (`SIZE_MOVE`).
+- TRAP: a list opened by its own key must ignore that key in the same frame (`App.picker_new`): F4, F5 and F9 closed at
+  once before.
+- `screen_size` normal | grand | perso; seul = `App.solo` (Shift+F11; no stylus); grand = usage and map boxes side
   by side; size changes slide (`grow`, `SIZE_MOVE` 0.35 s). Long titles (`title_text`) cut with "…", scroll on hover.
   Right click on box art opens `agent\<game>\ordres.md` (`Editor.orders`).
 - Feed "lu :" for the DS: Gen 1-3 put `| lu : …` in the message; the DS answers keep the texts read in `screen:`
@@ -277,10 +288,38 @@ must not read it: the window passes `claudeMdExcludes` for this file (keep it th
   template's DS paragraph says so (not for blind DS games nor Mystery Dungeon).
 - DS: both screens; mouse on the bottom one = stylus (`Worker::stylus` → dash op `stylus`; must not share a name with
   the agent's `touch`). `frame::screen_fit`: the 256×384 picture as two parts (uv halves), side by side (6 console
-  px apart) when their whole-pixel scale is at least the stacked one (grand, seul), else stacked; `lerp_fit` slides
+  px apart) when their whole-pixel scale is at least the stacked one (grand, seul), else stacked (`screen.rs`); `lerp_fit` slides
   each part between sizes; `App.screen_at` holds the parts' rects (seul grows from them); filters drawn per part.
-- Display F6 (`look`): net, lissé, LCD grid, lines, period colours (`lcd_colours`, libretro gba/gbc-color matrices);
-  window only. DMG palettes `games.DMG_PALETTES`, op `palette`.
+- Display F6 (`looks.rs`, setting `look`): net, lissé, pixel art (`scale` Scale2x/3x, `hqx`, `xbrz`: crates hqx LGPL,
+  xbrz-rs GPL-3.0, fine with our GPL v3), LCD grid, lines, period colours (`lcd_colours`, libretro gba/gbc-color
+  matrices); window only. Each card shows the same part of the current picture through its own filter (`Samples`).
+  Names and descriptions start with a capital. `filters::draw` runs once per picture and screen, on one thread (4 were
+  slower), output ≤ 1.4 M pixels (`factor`); net ≤ 2 ms, HQx ~7 ms a DS screen.
+- DS 3D in high definition (setting `hd3d`, on by default): the window asks the engine for the scale it shows (`want_hd`
+  → dash op `hd {"scale": n}`, 1..`HD_MAX` 6; `games.HD_MAX` and `sys::HD_MAX` size the shared frame: ship both sides
+  together). A pixel art filter takes the console-size picture, so it wins over HD. See `NdsEmu` for the engine side. DMG palettes `games.DMG_PALETTES`, op `palette`.
+- Smoothness (setting `smooth` 0 | 60 | 120, F6): the DS games draw 30 pictures a second on the map (60 in Gen 5
+  battles), a GBA 60. `stream.rs`: a thread reads every picture (the window reading them itself painted 76 times a second
+  instead of 120), `Clock` evens out their coming, a second thread filters each once and adds those between two; each has
+  its time (`delay`: 1.75 to 2.5 pictures later, 17 to 42 ms), `Out::due` keeps a steady lag to the paints. None made at
+  another speed than ×1, for a picture held more than 3 frames, or when too little fits (`between` None: flash, change
+  of scene). Header: "écran N img/s" = the window's paints, "fluide N" = different pictures shown.
+- `flow.rs`: whole pixels moved, never blended but for a fade (`faded`; optical flow and RIFE compared on real sequences:
+  blurred, ghosts). A made picture = the NEAREST real one moved along the scenery's motion, then layers (`Front`) cut out
+  whole and put over it: the player (`still`: keeps its place or moves by one pixel, `STEPS`) and the things that move by
+  themselves (`things`: HP boxes, thrown Balls, people), one motion each. What no single motion explains (a pose, an
+  effect of light) stays as it is in the nearest picture: nothing can be torn. Never go back to a choice of motion per
+  pixel or square: torn HP boxes and text in Gen 3, animated Pokémon in Gen 5, a trace behind the player's head.
+  - The scenery: 8×8 squares searched ±12, a plane (perspective, DS only: 256 wide), measured again on the HD picture
+    (`finer`, 1/k pixel). TRAP: tall grass is alike a row (~12 pixels) further, and one step diagonally.
+  - `uncover` first (the scenery behind all the layers, from the picture where it is free), then the layers. One mask for
+    all of them: looked up per layer, 13 of them took 25 ms. On a map, the 4 largest things only.
+  - None made when more than `MOST_LOST` % of the picture is unexplained (flash, change of scene).
+  - Measure: `FLOW=dir cargo test --release -- --ignored --nocapture real_images` (one picture out of two removed and made
+    again): Emerald 99.9 % exact, Platinum ×4 90 %, ×1 82 %. That is the ceiling for a DS: the best motion fitted on the
+    REAL picture gives 91 / 80 % (it draws its 3D scenery again each time, pixels rounded otherwise), don't chase it.
+    Rhythm: `CLAUDE_POKEMON_SNAPSHOT_TRACE=file` (screen, due, shown, made); compare with the last version at the same
+    moment: another program using the processor lowers both.
 - Replays tab (`Menu.replays`) → `Worker::start_replay`; F2 pause, F3 `leave_replay`, F9 speed, orders refused.
   `Dash.tap` sends finished feed entries to the engine as notes.
 - Feed: `feed_view` cuts past `MAX_LINES` and shifts a scrolled-up view by the cut height. Select-all in
@@ -310,7 +349,8 @@ must not read it: the window passes `claudeMdExcludes` for this file (keep it th
   Gen 1), Ordre libre. Order names species, level, gender, nickname, box and place (`describe`); buttons Maintenant
   (`order_once`) / Après l'étape (`worker.order_once_later`), never kept in ordres.md. Snapshot writes
   runtime/snapshot-order.txt. `_OPEN=boxes-pick|boxes-pick-release|-item|-free`.
-- Card hover bubble = `states/<game>/resume.webp` (screen at each autosave). `_FOLD=1` unfolds every card. `item_mark`
+- Card hover bubble = `states/<game>/resume.webp` (screen at each autosave), the same width for every console
+  (`BUBBLE_W` 360 pt in menu.rs; pictures enlarged x4 in whole pixels, then smoothed, so they stay sharp). `_FOLD=1` unfolds every card. `item_mark`
   (cards/boxes): gender sign; held item icon on a dark disc at the icon's bottom right.
 - Bag bubble (`item_bubble`, tooltip layer): name, count, description (340 pt lines), TM/HM move. `_OPEN=bag` /
   `bag-grid` + `_HOVER=x,y`.
@@ -434,8 +474,19 @@ must not read it: the window passes `claudeMdExcludes` for this file (keep it th
 - `emu.NdsEmu` (subclass of `MgbaEmu`, melonDS DS, BIOS in `cores/system/`). `NdsEmu.OPTIONS`: network off (else probes
   adapters), no cursor, fixed firmware name. Frame 256×384 XRGB8888, 59.83 fps; main RAM 0x02000000; state ~19.7 MB.
   Pointer spans the whole frame: bottom (x,y) = ((x/255·2−1)·0x7FFF, ((192+y)/383·2−1)·0x7FFF). Shared frame ≤256×384
-  (`FRAME_SIZE`, sys.rs `SIZE`). Profiles `games._nds` by header code; .nds never hashed. Ops `touch x y [n]`, `drag`,
+  × `HD_MAX`² (`FRAME_SIZE`, sys.rs `SIZE`). Profiles `games._nds` by header code; .nds never hashed. Ops `touch x y [n]`, `drag`,
   `stroke "x,y …"`, `touch:x,y:n` in `press`.
+- DS drawn by the graphics card (`NdsEmu(gl=True)`, the server only; `gl_video.GlVideo`): `picture()` = what the owner
+  sees (× scale), `frame()` = 256×384 for the agent, the screen readers and the recordings (mean of the 4 middle pixels,
+  low bits filled as the software renderer does). RAM, states and replays are the same as in software (Platinum, White);
+  no such card, or `"gl": false` in dev.json = software, no HD card in F6. TRAPS: `melonds_render_mode` changed while the
+  game runs freezes it (the scale can change); the "compute" renderer makes the RAM drift.
+- Cracks (black lines between two pieces of a scenery, graphics card only): `gl_video.CRACK` → `FILLED` changes the
+  core's layer program as it is compiled (`glShaderSource` intercepted): an empty 3D pixel between two drawn ones takes
+  its neighbour's colour. Never drawn at ×1 (`NdsEmu.drawn` 3 for 1): a sprite's own one-pixel holes would be filled.
+  Another core version: `test_gl_video` checks that the program is still there word for word.
+- The picture goes to the shared memory in one copy (`GlVideo.read_into`; the height's high bit = rows from the bottom
+  up): at ×6 the copies had slowed the game to 53 fps.
 - DS cartridge saves: melonDS DS keeps the save only in the frontend SAVE_RAM buffer (`core.get_memory(0)`, 512 KB), no
   file. `NdsEmu` fills it from `states/<game>/battery/cartridge.sav` before frame 1; `stop(save=True)` writes it back.
   `emu.battery` = that file, so a recording's `boot.sav` is the DS save; `Replay.rom` puts it beside the ROM copy as
@@ -991,7 +1042,27 @@ Sky (European ROM):
 - Agent's picture of a DS: the top screen alone (`Game.top_only`) when free on the map, and on D/P/Pt's region map (Fly,
   Town Map: `server.map_panel` knows the touch screen's pale panel + orange magnifier by its picture; zoomed in, the
   panel describes the place: both screens). HG/SS and Gen 5 pick the place on the touch screen: both.
-- DS minimap colours (`ds_photo`, Gen 4 and 5): the 3D maps have no per-tile colour, so `ds_full_map(photo=…)` overlays
+- DS map in a battle: a Gen 4 game unloads its terrain (`land()` has no piece) but keeps the map's number and characters:
+  `full_map` then takes the pieces around the player from the ROM (`rom_land`, `rom_piece`; same tiles as the memory's,
+  checked in Platinum). Not in `land()` itself: `grid` / `walk_grid` (the agent) still say "not on the map". Gen 5 reads
+  its terrain from the ROM anyway, but its state says "off the map" at (0, 0): `peek(with_map)` puts the place and the
+  tile back. Gen 2 and 3 keep theirs in memory. Test: `tests/test_map_battle.py`.
+- DS minimap colours (`ds_ground` + `ds_model`, Gen 4 and 5; since 2026-12-26): each 32×32 piece is drawn from the ROM,
+  with its 8 neighbours (their trees and roofs stand over its edges; Gen 4: the matrix's heights, u8 × 8 units), leaning
+  like the game's camera (`LEAN` 0.6: height moved north), 8 px a tile, a tile = the mean of its middle at its ground's
+  height (`heights`: seen from above where it can be walked on, the nearest such tile elsewhere). Without light: ×
+  `ds_photo.light_of`'s light of now (DAY until read). Files: see the module's notes (area → texture sets, buildings'
+  archives inside / outside, Gen 5 "AB" packs, building numbers big-endian, z northwards).
+  A thread draws (`Ground.work`, ~0.25 s a piece, no game frame above 16.7 ms measured); a new map is plain for about
+  a second. Nothing on disk. Seasons (Gen 5, four areas in a row, lights 4n..4n+3): the game keeps the season it
+  entered the map in, so it is read in RAM (the one of the four 10-byte area records loaded; in a battle
+  `balls.situation5`), the month's only as a last resort. Checked against the top screen: Route 223 median error 3/255,
+  White's Accumula 7 in autumn (17-29 in the other seasons); all pieces of Platine, Diamant, HeartGold, White, Black 2
+  read: 97-98 % whole, the rest (mostly unnamed maps) lack a texture: their undrawn tiles stay nan → photo, else plain.
+  TRAPS: uint8 overflow in alpha textures (formats 1, 6); photos are WORSE than the drawing (fog, night, a low indoor
+  camera shifts tiles), so they never go over it. Test: `tests/test_ds_ground.py`.
+- DS photos (`ds_photo`, the former source of those colours, now only where a piece cannot be drawn; the light is still
+  read by `photograph(take=False)`): the 3D maps have no per-tile colour, so `ds_full_map(photo=…)` overlays
   colours photographed from the top screen. Camera = field+0x24 in Platinum (found by shape elsewhere: sin²+cos² of
   half fov = 1, aspect 0x1555): fx32 fovSin, fovCos, aspect, near, far, position +0x14, target +0x20 (= the player's
   object position; distance 0x29AEC1, angle x 0xD602, fov 0x5C1). Each top-screen pixel's ray meets the ground at the
@@ -1427,12 +1498,14 @@ Sky (European ROM):
 - TRAP: build via `build\build_exe.cmd`: it sets `RUSTFLAGS=--remap-path-prefix=%USERPROFILE%=~` (no user name in panic
   paths; not with a space in the path); a bare `cargo build` embeds the user name, and a manual build without the same
   flags rebuilds everything.
+- TRAP: a dev copy whose `.venv`, `data`, `cores` are links shares them with the live install: `pip install` or a `peek`
+  there changes the real ones. `requirements.txt` exists only in the GitHub copy: add new packages there.
 - `build/guide_from_pdf.py` (PyMuPDF): guide PDF → `data/guides/<game>.md` + maps.
 - README screenshots `docs/screenshots/fr|en/`: taken off screen at 3840×2080, stored 1920×1040, only with
   `SNAPSHOT_PLAIN=1` (`plain()`: no game graphics).
-- Snapshot variables (`CLAUDE_POKEMON_SNAPSHOT_*`): `_OPEN=` replays|bubble|bag|bag-grid|feed-drag|solo|editor|fonts|…,
+- Snapshot variables (`CLAUDE_POKEMON_SNAPSHOT_*`): `_OPEN=` replays|bubble|bag|bag-grid|feed-drag|solo|look|layout|editor|fonts|…,
   `_MENU=1`, `_REPLAY=game`, `_KEYS="F9@6,F2@10"`, `_SEND=text`, `_SEND_LATER="9|/model sonnet"`, `_HOVER="x,y"`,
-  `_CLICK="x,y@s"` (a sourced emulator takes ~9 s to start). Coordinates in points: the off-screen window is at 2
+  `_CLICK="x,y@s"` ("Rx,y@s" = right button), `_DRAG="x,y>x2,y2@s"` ("+" at the end = kept down), `Shift+F6@5` in `_KEYS` (a sourced emulator takes ~9 s to start). Coordinates in points: the off-screen window is at 2
   pixels per point (3840 px = 1920 pt). Replay slider: `runtime/snapshot-timeline.txt` (left right y height ppp).
 - Parallel agents work in their own dev copies; patches are re-applied in order by `reapply*.sh` onto fresh live files.
   Regression = `state` on every saved state of the family before/after, diffed (`regl.sh`, `reg_g4f.sh`/`regcmp.py`,

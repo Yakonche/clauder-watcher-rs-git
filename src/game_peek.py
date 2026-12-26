@@ -113,6 +113,10 @@ class PeekMixin:
         if with_map:
             try:
                 fm = self.full_map()
+                if fm and self.gen in (4, 5) and out.get("map_id") == "-":   # (a Gen 5 battle: "off the map", 0, 0)
+                    m, x, y = self.r.position()
+                    place = self.r.place(m)
+                    out.update(map=f"{place}, carte {m}" if place else f"carte {m}", map_id=m, x=x, y=y)
             except Exception:  # between maps (warp, fade): no map this time
                 fm = None
             out["full_map"] = fm and {k: fm[k] for k in ("rows", "exits", "colors", "kinds", "labels", "objects",
@@ -162,6 +166,8 @@ class PeekMixin:
             out["options"] = self.r.options() if hasattr(self.r, "options") else None
         except Exception:  # noqa: BLE001  (title screen, between two screens: never breaks the peek)
             out["options"] = None
+        if getattr(self.emu, "gl", None):   # (the 3D graphics' size now, and that it can change: op `hd`)
+            out["hd"] = self.emu.scale
         out["stylus"] = hasattr(self.emu, "touch")  # the bottom half of the picture takes the mouse as a stylus
         out["recording"] = bool(self.journal)
         if self.rp:

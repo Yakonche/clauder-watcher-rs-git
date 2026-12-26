@@ -218,11 +218,12 @@ class FillerTest(unittest.TestCase):
         fake = types.SimpleNamespace(
             headers=lambda: 0x100, H_SIZE=24, ram=lambda: None,
             map_header=types.SimpleNamespace(get=lambda mem, field, at: 0),   # (map_matrix 0: the overworld)
-            matrix_maps=lambda mx: (2, 1, (0, 468)), land=lambda: ({}, 2, 0, 0))
+            matrix_maps=lambda mx: (2, 1, (0, 468)))
+        land = ({}, 2, 0, 0)
         grid = {(5, 3): "#", (31, 0): "#", (32, 0): "~", (40, 9): "."}
-        self.assertEqual(ram4_field.Gen4Field.no_filler(fake, grid, 468), {(32, 0): "~", (40, 9): "."})
+        self.assertEqual(ram4_field.Gen4Field.no_filler(fake, grid, 468, land), {(32, 0): "~", (40, 9): "."})
         fake.map_header = types.SimpleNamespace(get=lambda mem, field, at: 7)   # (a building's matrix: untouched)
-        self.assertEqual(ram4_field.Gen4Field.no_filler(fake, grid, 468), grid)
+        self.assertEqual(ram4_field.Gen4Field.no_filler(fake, grid, 468, land), grid)
 
 
 class LightTest(unittest.TestCase):

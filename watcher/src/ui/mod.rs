@@ -5,7 +5,7 @@
 
 use crate::model::{col, dollars, en, fmt_n, fmt_t, hex, money, tr, Diff, Entry, Shared, Span, MAX_LINES};
 use crate::trf;
-use crate::sys::{self, Frames};
+use crate::sys;
 use crate::usage;
 use crate::worker::{level_name, title_of, Worker, AUTO, EFFORTS, MODELS, SPEEDS};
 use crate::fonts::{self, mono};
@@ -23,18 +23,29 @@ mod agent_panel;
 mod bag;
 mod editor;
 mod feed;
+mod filters;
+mod flow;
+mod stream;
 mod font_menu;
 mod frame;
 mod input;
+mod layout;
 mod lightbox;
+mod looks;
 mod menu;
+mod panes;
 mod pickers;
 mod player;
+mod screen;
 mod snapshot;
 mod widgets;
 
 use bag::*;
+use frame::FrameData;
+use layout::Pane;
 use lightbox::*;
+use panes::{lerp_rect, Placed};
+use screen::look_lines;
 use widgets::*;
 
 const FEED_SIZE: f32 = 14.0;
@@ -81,6 +92,8 @@ enum Act {
     Model,
     Effort,
     Palette,
+    /// the boxes' places (Maj+F6)
+    Layout,
     Sound,
     Games,
     Speed,
@@ -196,9 +209,26 @@ impl Menu {
 pub struct App {
     dash: Shared,
     worker: Arc<Worker>,
-    frames: Option<Frames>,
-    screen: Option<TextureHandle>,
-    shown: u32,
+    /// the engine's pictures, made ready on their own threads
+    stream: stream::Stream,
+    screen: screen::Screen,
+    /// the scale each of the game's screens is shown at this frame (screen pixels per console pixel)
+    shown_k: [usize; 2],
+    /// the display menu's example pictures
+    samples: Option<looks::Samples>,
+    /// a list opened in this very frame (its own key, still pressed, must not close it)
+    picker_new: bool,
+    /// the boxes' places (see `panes`), and the window that sets them (Maj+F6; `layout_new`: just opened)
+    panes: panes::Panes,
+    layout_menu: bool,
+    layout_new: bool,
+    shown: [u32; 2],
+    made: u32,
+    paints: u32,
+    /// the last paint, and the seconds between two
+    painted: Instant,
+    refresh: f64,
+    started: Instant,
     fps_t0: Instant,
     fps_frames0: u32,
     menu: Option<Menu>,
@@ -228,8 +258,8 @@ pub struct App {
     covers_t: Option<Instant>,
     /// the game screen alone, as big as the window holds it (Maj+F11, Échap)
     solo: bool,
-    /// where the game screen is drawn in its column (the "seul" view grows from there and shrinks back to it)
-    screen_at: Option<Vec<Rect>>,
+    /// where each of the game's screens is drawn in its box (the "seul" view grows from there and shrinks back to it)
+    screen_at: Vec<(usize, Rect)>,
     /// test (OPEN=size-grand / size-seul / size-normal): that size picked 3 s after the start, the move slowed down
     size_test: Option<(Instant, String)>,
     /// the controller settings (auto-resume timer)
@@ -293,6 +323,7 @@ pub struct App {
     win_title: String,
     /// the mouse held on a DS's touch screen: the stylus, at that pixel of the bottom screen
     stylus: Option<(i64, i64)>,
+    stylus_now: Option<(i64, i64)>,
 }
 
 /// The text egui copies from the selected labels, taken back before it reaches the clipboard: a right click
@@ -400,9 +431,20 @@ impl App {
         App {
             dash,
             worker,
-            frames: Frames::open(),
-            screen: None,
-            shown: 0,
+            stream: stream::Stream::start(),
+            screen: Default::default(),
+            shown_k: [0; 2],
+            samples: None,
+            picker_new: false,
+            panes: Default::default(),
+            layout_menu: false,
+            layout_new: false,
+            shown: [0; 2],
+            made: 0,
+            paints: 0,
+            painted: Instant::now(),
+            refresh: 1.0 / 60.0,
+            started: Instant::now(),
             fps_t0: Instant::now(),
             fps_frames0: 0,
             menu: Some(Menu::new(items, hl, true)),
@@ -432,7 +474,7 @@ impl App {
             covers: HashMap::new(),
             covers_t: None,
             solo: snapshot_wanted() && std::env::var("CLAUDE_POKEMON_SNAPSHOT_OPEN").as_deref() == Ok("solo"),
-            screen_at: None,
+            screen_at: Vec::new(),
             size_test: std::env::var("CLAUDE_POKEMON_SNAPSHOT_OPEN")
                 .ok()
                 .filter(|o| snapshot_wanted() && o.starts_with("size-"))
@@ -469,6 +511,7 @@ impl App {
             picked: false,
             win_title: TITLE.to_string(),
             stylus: None,
+            stylus_now: None,
         }
     }
 
@@ -484,35 +527,6 @@ impl App {
 
     fn set_explain(&mut self, lang: &str) {
         self.worker.st.lock().unwrap().set("explain", json!(lang));
-    }
-
-    fn update_screen(&mut self, ctx: &egui::Context) {
-        let Some(frames) = self.frames.as_mut() else {
-            self.frames = Frames::open();
-            return;
-        };
-        let (pic, count) = frames.read();
-        if let Some((mut rgb, w, h)) = pic {
-            let look = self.worker.st.lock().unwrap().str("look");
-            if look.starts_with("lcd") {
-                lcd_colours(&mut rgb, w >= 240);
-            }
-            let opt = if look == "lisse" { TextureOptions::LINEAR } else { TextureOptions::NEAREST };
-            let img = egui::ColorImage::from_rgb([w, h], &rgb);
-            match &mut self.screen {
-                Some(t) => t.set(img, opt),
-                None => self.screen = Some(ctx.load_texture("screen", img, opt)),
-            }
-            self.shown += 1;
-        }
-        let dt = self.fps_t0.elapsed().as_secs_f32();
-        if dt >= 1.0 {
-            let (shown, game) = (self.shown as f32 / dt, count.saturating_sub(self.fps_frames0) as f32 / dt);
-            self.dash.lock().unwrap().fps_text = trf!("écran {shown:.0} img/s · jeu {game:.0} fps", "screen {shown:.0} fps · game {game:.0} fps");
-            self.shown = 0;
-            self.fps_t0 = Instant::now();
-            self.fps_frames0 = count;
-        }
     }
 
     fn icon(&mut self, ctx: &egui::Context, path: &str) -> Option<(TextureId, [usize; 2])> {
@@ -549,7 +563,7 @@ impl App {
     }
 
     fn overlay(&self) -> bool {
-        self.menu.is_some() || self.editor.is_some() || self.font_menu.is_some() || self.pad_menu || self.picker.is_some()
+        self.menu.is_some() || self.editor.is_some() || self.font_menu.is_some() || self.pad_menu || self.picker.is_some() || self.layout_menu
     }
 
     fn shade(ctx: &egui::Context, id: &str, alpha: u8) {
@@ -579,6 +593,20 @@ fn lcd_colours(rgb: &mut [u8], gba: bool) {
     } else {
         (&luts[1], [[0.80, 0.275, -0.075], [0.135, 0.64, 0.225], [0.195, 0.155, 0.65f32]], 0.93f32)
     };
+    if rgb.len() > 256 * 192 * 3 {
+        // a DS's 3D in high resolution: 6 bits a channel, each colour worked out once
+        static MAP: OnceLock<Vec<[u8; 3]>> = OnceLock::new();
+        let map = MAP.get_or_init(|| {
+            let full = |v: usize| (v << 2 | v >> 4) as u8;
+            let mut all: Vec<u8> = (0..1 << 18).flat_map(|i: usize| [full(i >> 12), full(i >> 6 & 63), full(i & 63)]).collect();
+            all.chunks_mut(256 * 3).for_each(|c| lcd_colours(c, true));
+            all.chunks_exact(3).map(|c| [c[0], c[1], c[2]]).collect()
+        });
+        for px in rgb.chunks_exact_mut(3) {
+            px.copy_from_slice(&map[(px[0] as usize >> 2) << 12 | (px[1] as usize >> 2) << 6 | px[2] as usize >> 2]);
+        }
+        return;
+    }
     for px in rgb.chunks_exact_mut(3) {
         let (r, g, b) = (lin[px[0] as usize], lin[px[1] as usize], lin[px[2] as usize]);
         for (c, row) in m.iter().enumerate() {

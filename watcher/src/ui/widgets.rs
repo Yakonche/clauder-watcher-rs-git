@@ -141,6 +141,25 @@ pub(super) fn titled<R>(ui: &mut egui::Ui, title: Vec<(String, Color32)>, edge: 
     titled_bar(ui, title, edge, |_| {}, add)
 }
 
+/// Where the last box drawn has its title: what the mouse moves the box by (panes.rs).
+pub(super) fn box_grip() -> egui::Id {
+    egui::Id::new("box-grip")
+}
+
+/// A box's own frame (see `titled_bar`), its border in colour `edge`.
+fn box_frame(edge: Color32) -> egui::Frame {
+    egui::Frame::new()
+        .stroke(Stroke::new(1.5, edge))
+        .corner_radius(8)
+        .inner_margin(Margin { left: 10, right: 8, top: 12, bottom: 6 })
+        .outer_margin(Margin { left: 2, right: 2, top: 10, bottom: 2 })
+}
+
+/// How much bigger a box is than its content.
+pub(super) fn box_margin() -> egui::Vec2 {
+    box_frame(col::BG).total_margin().sum()
+}
+
 /// `titled`, with small controls (`bar`, laid out right to left) over the top edge at the right, like the title.
 pub(super) fn titled_bar<R>(
     ui: &mut egui::Ui,
@@ -149,12 +168,7 @@ pub(super) fn titled_bar<R>(
     bar: impl FnOnce(&mut egui::Ui),
     add: impl FnOnce(&mut egui::Ui) -> R,
 ) -> R {
-    let frame = egui::Frame::new()
-        .stroke(Stroke::new(1.5, edge))
-        .corner_radius(8)
-        .inner_margin(Margin { left: 10, right: 8, top: 12, bottom: 6 })
-        .outer_margin(Margin { left: 2, right: 2, top: 10, bottom: 2 });
-    let r = frame.show(ui, add);
+    let r = box_frame(edge).show(ui, add);
     let rect = r.response.rect;
     let lay = |parts: &[(String, Color32)]| {
         let mut job = LayoutJob::default();
@@ -179,8 +193,9 @@ pub(super) fn titled_bar<R>(
     if slot.width() >= 20.0 {
         let mut child = ui.new_child(egui::UiBuilder::new().max_rect(slot).layout(Layout::right_to_left(Align::Center)));
         child.style_mut().interaction.selectable_labels = false; // (a selection dragged past the box stays out of them)
+        child.set_clip_rect(slot.expand2(vec2(0.0, 4.0)).intersect(ui.clip_rect())); // (a box made narrow: never over its title)
         bar(&mut child);
-        let used = child.min_rect();
+        let used = child.min_rect().intersect(slot);
         if used.width() > 0.0 {
             let patch = Rect::from_min_max(pos2(used.left() - 5.0, line_y - 2.0), pos2(used.right() + 5.0, line_y + 2.0));
             ui.painter().set(under, egui::epaint::RectShape::filled(patch, 0.0, col::BG));
@@ -195,6 +210,7 @@ pub(super) fn titled_bar<R>(
         ui.painter().rect_filled(bg, 0.0, col::BG);
         ui.painter().galley(at, h, col::LIGHT);
     }
+    ui.data_mut(|d| d.insert_temp(box_grip(), Rect::from_min_max(pos2(rect.left() + 6.0, rect.top() + 2.0), pos2((at.x + room).max(at.x + 40.0), rect.top() + 20.0))));
     title_text(ui, rest, at + vec2(head_w, 0.0), (room - head_w).max(30.0), has_head);
     r.inner
 }
@@ -271,13 +287,13 @@ pub(super) fn said(spans: &[Span]) -> Option<String> {
 pub(super) fn toggles(ui: &mut egui::Ui, items: &[(&str, bool, &str)], on_fill: Color32) -> Option<usize> {
     let mut picked = None;
     ui.spacing_mut().item_spacing.x = 2.0;
-    // the box from the capitals' ink, the words centred on their own ink (the font's line box leaves more room
+    // the box from the capitals' ink, the words centred on it too (`word_middle`; the font's line box leaves more room
     // above the letters than below: centring that box put the words high)
     let caps = ui.fonts(|f| f.layout_no_wrap("HXE0".into(), mono(12.0), Color32::WHITE)).mesh_bounds;
     let h = (caps.height() + 10.0).round();
     for (i, (label, on, tip)) in items.iter().enumerate() {
         let colour = if *on { Color32::BLACK } else { col::GREY };
-        let galley = ui.painter().layout_no_wrap(label.to_string(), mono(12.0), colour);
+        let galley = ui.painter().layout_no_wrap(fonts::capital(label), mono(12.0), colour);
         let size = vec2(galley.size().x + 12.0, h);
         let (rect, resp) = ui.allocate_exact_size(size, Sense::click());
         if *on {
@@ -285,8 +301,8 @@ pub(super) fn toggles(ui: &mut egui::Ui, items: &[(&str, bool, &str)], on_fill: 
         } else if resp.hovered() {
             ui.painter().rect_filled(rect, 3.0, hex(0x2a2f38));
         }
-        let ink = if galley.mesh_bounds.is_positive() { galley.mesh_bounds } else { caps };
-        let at = pos2(rect.center().x - galley.size().x / 2.0, (rect.center().y - ink.center().y).round());
+        let middle = fonts::word_middle(label, galley.mesh_bounds, caps);
+        let at = pos2(rect.center().x - galley.size().x / 2.0, (rect.center().y - middle).round());
         ui.painter().galley(at, galley, colour);
         if resp.on_hover_text(*tip).clicked() && !*on {
             picked = Some(i);

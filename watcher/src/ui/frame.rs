@@ -3,33 +3,23 @@
 use super::*;
 
 /// What `update` reads once a frame (the dashboard and the settings), for the stages that draw the window.
-struct FrameData {
-    header: String,
-    game: Value,
-    run: Option<crate::model::Run>,
-    last: Option<crate::model::Last>,
-    note: String,
-    partial: Option<Vec<Span>>,
-    model: String,
-    effort: String,
-    auto: bool,
-    lang: String,
-    st_json: Value,
-    game_name: String,
-    speed: i64,
-    model_label: String,
-    replaying: bool,
-    replay: Value,
-}
-
-/// The columns' sizes this frame (the game screen's column slides between normal and grand).
-struct Columns {
-    total: Rect,
-    team_w: f32,
-    big: bool,
-    size_secs: f32,
-    grow: f32,
-    mid_w: f32,
+pub(super) struct FrameData {
+    pub header: String,
+    pub game: Value,
+    pub run: Option<crate::model::Run>,
+    pub last: Option<crate::model::Last>,
+    pub note: String,
+    pub partial: Option<Vec<Span>>,
+    pub model: String,
+    pub effort: String,
+    pub auto: bool,
+    pub lang: String,
+    pub st_json: Value,
+    pub game_name: String,
+    pub speed: i64,
+    pub model_label: String,
+    pub replaying: bool,
+    pub replay: Value,
 }
 
 /// A bottom-bar button: (action, key, label, colour, bubble).
@@ -48,60 +38,6 @@ struct PartyPicks {
     lang: Option<&'static str>,
     tab: Option<PartyTab>,
     still: Option<bool>,
-}
-
-/// The game screen's column, normal or grand, in a window of size `total`.
-fn mid_width(total: Rect, big: bool) -> f32 {
-    if big { (total.width() * 0.42).clamp(300.0, 1700.0) } else { (total.width() * 0.24).clamp(300.0, 760.0) }
-}
-/// Where the game's picture (w x h console pixels) goes in a box `avail_w` x `avail_h` points: its parts, each
-/// (its place in points, from the top centre of what is drawn; its part of the picture, in uv), and their size.
-/// Whole multiples of the console's pixels (sharp). A DS's picture is its two screens, the top one above: two parts,
-/// side by side when they are as big that way (in a wide box: no black bars beside them, and the height under them
-/// left to the boxes below), one above the other otherwise.
-#[derive(Clone)]
-pub(crate) struct ScreenFit {
-    pub parts: Vec<(Rect, Rect)>,
-    pub size: egui::Vec2,
-}
-
-pub(crate) fn screen_fit(w: f32, h: f32, avail_w: f32, avail_h: f32, ppp: f32) -> ScreenFit {
-    let k_of = |cw: f32, ch: f32| ((avail_w * ppp / cw).min(avail_h * ppp / ch)).floor().max(1.0);
-    let uv = |y0: f32, y1: f32| Rect::from_min_max(pos2(0.0, y0), pos2(1.0, y1));
-    let k = k_of(w, h);
-    if w != 256.0 || h != 384.0 {
-        let size = vec2(w * k / ppp, h * k / ppp);
-        return ScreenFit { parts: vec![(Rect::from_min_size(pos2(-size.x / 2.0, 0.0), size), uv(0.0, 1.0))], size };
-    }
-    // (side by side: 6 console pixels between the screens)
-    let gap = 6.0;
-    let side = k_of(2.0 * w + gap, h / 2.0);
-    let one = |k: f32| vec2(w * k / ppp, h / 2.0 * k / ppp);
-    if side >= k {
-        let (s, g) = (one(side), gap * side / ppp);
-        let size = vec2(2.0 * s.x + g, s.y);
-        let left = -size.x / 2.0;
-        let parts = vec![(Rect::from_min_size(pos2(left, 0.0), s), uv(0.0, 0.5)), (Rect::from_min_size(pos2(left + s.x + g, 0.0), s), uv(0.5, 1.0))];
-        return ScreenFit { parts, size };
-    }
-    let s = one(k);
-    let parts = vec![(Rect::from_min_size(pos2(-s.x / 2.0, 0.0), s), uv(0.0, 0.5)), (Rect::from_min_size(pos2(-s.x / 2.0, s.y), s), uv(0.5, 1.0))];
-    ScreenFit { parts, size: vec2(s.x, 2.0 * s.y) }
-}
-
-/// Between two fits of the same picture (the column sliding from one size to the other): each part from its place in
-/// `a` to its place in `b`.
-pub(crate) fn lerp_fit(a: &ScreenFit, b: &ScreenFit, t: f32) -> ScreenFit {
-    if a.parts.len() != b.parts.len() {
-        return if t < 0.5 { a.clone() } else { b.clone() };
-    }
-    let lerp_rect = |p: Rect, q: Rect| Rect::from_min_max(p.min.lerp(q.min, t), p.max.lerp(q.max, t));
-    ScreenFit { parts: a.parts.iter().zip(&b.parts).map(|(p, q)| (lerp_rect(p.0, q.0), p.1)).collect(), size: a.size + (b.size - a.size) * t }
-}
-
-// the three columns close together: a few points between their boxes (each box has its own 2-point margin)
-fn side_frame(ctx: &egui::Context, left: i8, right: i8) -> egui::Frame {
-    egui::Frame::side_top_panel(&ctx.style()).inner_margin(Margin { left, right, top: 2, bottom: 2 })
 }
 
 impl eframe::App for App {
@@ -190,17 +126,13 @@ impl eframe::App for App {
         ctx.request_repaint(); // the game screen: every frame of the monitor
         self.snapshot_step(ctx);
 
-        let mut fd = self.frame_data();
+        let fd = self.frame_data();
         self.update_title(ctx);
         self.header_panel(ctx, &fd);
         self.key_bar(ctx, &fd);
         self.order_panel(ctx, &fd);
-        let cols = self.columns(ctx, &fd);
-        self.team_panel(ctx, &fd, &cols);
-        self.mid_column(ctx, &fd, &cols);
-        self.solo_screen(ctx, &cols);
-        let partial = fd.partial.take();
-        self.feed_panel(ctx, &fd, partial);
+        self.panes_view(ctx, &fd);
+        self.solo_screen(ctx, &fd);
         self.overlays(ctx);
     }
 }
@@ -360,7 +292,8 @@ impl App {
             (Act::Stop, "F3", "stop".into(), if run.is_some() { col::RED } else { col::DIM }, tr("arrêter l'étape en cours (coupe aussi le mode auto)", "stop the running step (turns auto mode off too)")),
             (Act::Model, "F4", model_label.clone(), col::MAG, tr("choisir le modèle (ceux de ton compte), pour la prochaine étape", "pick the model (your account's), for the next step")),
             (Act::Effort, "F5", format!("effort {effort}"), col::MAG, tr("choisir l'effort de réflexion, pour la prochaine étape", "pick the thinking effort, for the next step")),
-            (Act::Palette, "F6", tr("affichage", "display").into(), col::LIGHT, tr("filtre de l'écran : net, lissé, grille LCD, lignes, couleurs d'époque", "screen filter: sharp, smooth, LCD grid, scanlines, period colours")),
+            (Act::Palette, "F6", tr("affichage", "display").into(), col::LIGHT, tr("filtre de l'écran (net, lissé, pixel art, grille LCD, couleurs d'époque…) et 3D des jeux DS, avec un exemple de chacun", "screen filter (sharp, smooth, pixel art, LCD grid, period colours…) and the DS games' 3D, with an example of each")),
+            (Act::Layout, tr("Maj+F6", "Shift+F6"), tr("disposition", "layout").into(), col::LIGHT, tr("déplacer, redimensionner ou masquer les cadres de la fenêtre, séparer les écrans d'une DS", "move, resize or hide the window's boxes, split a DS's screens")),
             (Act::Sound, "F7", if vol > 0 { trf!("son {vol} %", "sound {vol}%") } else { tr("son muet", "sound muted").into() }, on_off(vol > 0),
              tr("couper / remettre le son (le curseur en haut règle le volume)", "mute / unmute (the slider at the top sets the volume)")),
             (Act::Games, "F8", tr("jeux", "games").into(), col::GOLD, tr("changer de jeu (la partie en cours est sauvegardée)", "switch game (the current game is saved)")),
@@ -384,7 +317,7 @@ impl App {
                 "couleurs du jeu Game Boy : celles de la Game Boy Color, ses 12 palettes, vert d'origine, gris…",
                 "the Game Boy game's colours: the Game Boy Color's, its 12 palettes, the original green, grey…",
             );
-            items.insert(at, (Act::Colours, "", "palette".into(), col::LIGHT, tip));
+            items.insert(at, (Act::Colours, "", "Palette".into(), col::LIGHT, tip));
         }
         if replaying {
             // the same keys drive the recording
@@ -655,61 +588,24 @@ impl App {
         });
     }
 
-    /// The columns' widths, the game screen's size (normal / grand) and its slide.
-    fn columns(&mut self, ctx: &egui::Context, fd: &FrameData) -> Columns {
-        let st_json = &fd.st_json;
-        let total = ctx.screen_rect();
-        let team_w = (total.width() * 0.28).clamp(360.0, 900.0);
-        // test: a size picked a few seconds in (the move then slowed down for the snapshot to catch it halfway)
-        let slow = self.size_test.is_some();
-        if let Some((at, size)) = self.size_test.clone() {
-            if at.elapsed().as_secs_f32() >= 3.0 {
-                self.size_test = Some((at + std::time::Duration::from_secs(3600), String::new()));
-                match size.as_str() {
-                    "seul" => self.solo = true,
-                    "" => {}
-                    v => self.worker.st.lock().unwrap().set("screen_size", json!(v)),
-                }
-            }
-            ctx.request_repaint();
-        }
-        let big = st_json["screen_size"].as_str() == Some("grand");
-        // normal <-> grand slides (the column's width, the screen's height, the boxes under it) instead of jumping:
-        // `grow` goes from 0 (normal) to 1 (grand)
-        let size_secs = if slow { 6.0 } else { SIZE_MOVE };
-        let grow = ctx.animate_bool_with_time_and_easing(egui::Id::new("screen-grow"), big, size_secs, egui::emath::easing::cubic_in_out);
-        let mid_w_of = |big: bool| mid_width(total, big);
-        let mid_w = egui::lerp(mid_w_of(false)..=mid_w_of(true), grow);
-        Columns { total, team_w, big, size_secs, grow, mid_w }
-    }
-
-    /// The right column: the Partie panel (team, bag, Pokédex, boxes, options).
-    fn team_panel(&mut self, ctx: &egui::Context, fd: &FrameData, cols: &Columns) {
+    /// The Partie panel (team, bag, Pokédex, boxes, options).
+    pub(super) fn team_panel(&mut self, ui: &mut egui::Ui, ctx: &egui::Context, fd: &FrameData) {
         let FrameData { game, lang, st_json, .. } = fd;
-        let team_w = cols.team_w;
-        // --- right: the team ---------------------------------------------------------------------
-        egui::SidePanel::right("team")
-            .exact_width(team_w)
-            .resizable(false)
-            .show_separator_line(false)
-            .frame(side_frame(ctx, 2, 6))
-            .show(ctx, |ui| {
-            let jp_game = game["game"].as_str() == Some("green");
-            let tab = self.party_tab;
-            let still = st_json["icons_still"].as_bool().unwrap_or(false);
-            let mut picks = PartyPicks::default();
-            let bar = |ui: &mut egui::Ui| picks = Self::party_bar(ui, lang, jp_game, tab, still);
-            titled_bar(ui, vec![(tr("Partie", "Game").into(), col::CLAUDE)], hex(0xa33a3a), bar, |ui| self.party_body(ui, ctx, game, lang, tab, still));
-            if let Some(on) = picks.still {
-                self.worker.st.lock().unwrap().set("icons_still", json!(on));
-            }
-            if let Some(code) = picks.lang {
-                self.worker.set_lang(code);
-            }
-            if let Some(t) = picks.tab {
-                self.party_tab = t;
-            }
-        });
+        let jp_game = game["game"].as_str() == Some("green");
+        let tab = self.party_tab;
+        let still = st_json["icons_still"].as_bool().unwrap_or(false);
+        let mut picks = PartyPicks::default();
+        let bar = |ui: &mut egui::Ui| picks = Self::party_bar(ui, lang, jp_game, tab, still);
+        titled_bar(ui, vec![(tr("Partie", "Game").into(), col::CLAUDE)], hex(0xa33a3a), bar, |ui| self.party_body(ui, ctx, game, lang, tab, still));
+        if let Some(on) = picks.still {
+            self.worker.st.lock().unwrap().set("icons_still", json!(on));
+        }
+        if let Some(code) = picks.lang {
+            self.worker.set_lang(code);
+        }
+        if let Some(t) = picks.tab {
+            self.party_tab = t;
+        }
     }
 
     /// The Partie panel's bar (see `team_panel`): the language, the tabs, and on the team's tab still or animated icons.
@@ -735,7 +631,7 @@ impl App {
             picks.lang = Some(items[i].3);
         }
         ui.add_space(6.0);
-        ui.label(RichText::new(tr("langue", "language")).font(mono(12.0)).color(col::DIM));
+        ui.label(RichText::new(tr("Langue", "Language")).font(mono(12.0)).color(col::DIM));
         ui.add_space(14.0);
         // (laid out from the right: the last one first)
         let order = [PartyTab::Options, PartyTab::Boxes, PartyTab::Dex, PartyTab::Bag, PartyTab::Team];
@@ -830,97 +726,30 @@ impl App {
         self.fold = fold;
     }
 
-    /// The middle column: the game screen, the agent / usage box, the map; then the stylus and the screen's place.
-    fn mid_column(&mut self, ctx: &egui::Context, fd: &FrameData, cols: &Columns) {
-        let FrameData { run, st_json, .. } = fd;
-        let Columns { big, grow, mid_w, .. } = *cols;
-        // --- middle: screen, agent / usage, minimap ----------------------------------------------
-        let mut stylus: Option<(i64, i64)> = None;
-        let mut screen_at: Option<Vec<Rect>> = None;
-        egui::SidePanel::right("mid")
-            .exact_width(mid_w)
-            .resizable(false)
-            .show_separator_line(false)
-            .frame(side_frame(ctx, 2, 2))
-            .show(ctx, |ui| {
-            let mut set_size: Option<&str> = None;
-            let bar = |ui: &mut egui::Ui| set_size = Self::size_bar(ui, big);
-            titled_bar(ui, vec![(tr("Écran", "Screen").into(), hex(0x9bbc0f))], hex(0x5a7a0a), bar, |ui| self.screen_view(ui, ctx, fd, cols, &mut screen_at, &mut stylus));
-            // the box's own language (its FR / EN switch; the window's until one is picked)
-            let usage_lang = st_json["usage_lang"].as_str().map(str::to_string).unwrap_or_else(|| (if crate::model::en() { "en" } else { "fr" }).to_string());
-            let (title, edge) = crate::model::with_lang(&usage_lang, || {
-                if run.is_some() {
-                    (vec![(tr("Agent en cours", "Agent at work").to_string(), col::GREEN)], col::GREEN)
-                } else {
-                    (vec![(tr("Consommation", "Usage").to_string(), col::BLUE)], hex(0x3e5f8a))
-                }
-            });
-            let map_h = (ui.available_height() * 0.42).max(120.0);
-            let usage_h = ui.available_height() - map_h - 24.0;
-            // the wide column ("grand"): the agent / usage box and the map side by side, each the whole height left
-            // under the screen (one under the other they were both short); the usual column keeps them stacked
-            let rest = ui.available_rect_before_wrap();
-            let half = ((rest.width() - 4.0) / 2.0).max(0.0);
-            // (the frame's margins and border: outer 10 + 2, inner 12 + 6, the stroke)
-            let stacked = Rect::from_min_size(rest.min, vec2(rest.width(), usage_h + 32.0));
-            let slide = |a: Rect, b: Rect| Rect::from_min_max(a.min.lerp(b.min, grow), a.max.lerp(b.max, grow));
-            let (usage_rect, map_rect) = (
-                slide(stacked, Rect::from_min_size(rest.min, vec2(half, rest.height()))),
-                slide(
-                    Rect::from_min_max(pos2(rest.left(), stacked.bottom() + ui.spacing().item_spacing.y), rest.max),
-                    Rect::from_min_max(pos2(rest.right() - half, rest.top()), rest.max),
-                ),
-            );
-            let usage_h = usage_rect.height() - 32.0;
-            let set_usage_lang = ui.scope_builder(egui::UiBuilder::new().max_rect(usage_rect), |ui| self.usage_box(ui, fd, &usage_lang, (title, edge), usage_h)).inner;
-            if let Some(l) = set_usage_lang {
-                self.worker.st.lock().unwrap().set("usage_lang", json!(l));
-            }
-            self.map_panel(ui, ctx, fd, map_rect);
-            match set_size {
-                Some("seul") => self.solo = true,
-                Some(v) => self.worker.st.lock().unwrap().set("screen_size", json!(v)),
-                None => {}
+    /// The agent / usage box, in its own language (its FR / EN switch; the window's until one is picked).
+    pub(super) fn usage_panel_box(&mut self, ui: &mut egui::Ui, fd: &FrameData) {
+        let usage_lang = fd.st_json["usage_lang"].as_str().map(str::to_string).unwrap_or_else(|| (if crate::model::en() { "en" } else { "fr" }).to_string());
+        let (title, edge) = crate::model::with_lang(&usage_lang, || {
+            if fd.run.is_some() {
+                (vec![(tr("Agent en cours", "Agent at work").to_string(), col::GREEN)], col::GREEN)
+            } else {
+                (vec![(tr("Consommation", "Usage").to_string(), col::BLUE)], hex(0x3e5f8a))
             }
         });
-
-        if stylus != self.stylus {
-            self.stylus = stylus;
-            self.worker.stylus(stylus);
-        }
-        // the game screen alone, over everything: whole multiples of the console's pixels, as many as fit; it
-        // grows from its place in the column over a window going dark, and shrinks back there
-        if screen_at.is_some() {
-            self.screen_at = screen_at;
+        if let Some(l) = self.usage_box(ui, fd, &usage_lang, (title, edge)) {
+            self.worker.st.lock().unwrap().set("usage_lang", json!(l));
         }
     }
 
-    /// The screen box's bar (see `mid_column`): seul / grand / normal; the size picked, in the setting's own words.
-    fn size_bar(ui: &mut egui::Ui, big: bool) -> Option<&'static str> {
-        let mut set_size = None;
-        let sizes = [
-            (tr("seul", "alone"), false, tr("l'écran du jeu seul, aussi grand que la fenêtre le permet (Maj+F11 ; Échap pour revenir)", "the game screen alone, as big as the window allows (Shift+F11; Esc to come back)")),
-            (tr("grand", "large"), big, tr("une colonne plus large pour l'écran du jeu", "a wider column for the game screen")),
-            ("normal", !big, tr("la taille habituelle", "the usual size")),
-        ];
-        if let Some(i) = toggles(ui, &sizes, hex(0x9bbc0f)) {
-            // (the setting's own words, whatever the language)
-            set_size = Some(["seul", "grand", "normal"][i]);
-        }
-        ui.add_space(6.0);
-        ui.label(RichText::new(tr("taille", "size")).font(mono(12.0)).color(col::DIM));
-        set_size
-    }
-
-    /// The agent / usage box (see `mid_column`), in its own language `usage_lang`, `usage_h` tall; the language
-    /// picked with its FR / EN switch.
-    fn usage_box(&self, ui: &mut egui::Ui, fd: &FrameData, usage_lang: &str, (title, edge): (Vec<(String, Color32)>, Color32), usage_h: f32) -> Option<&'static str> {
+    /// The agent / usage box (see `usage_panel_box`), in its own language `usage_lang`; the language picked with its
+    /// FR / EN switch.
+    fn usage_box(&self, ui: &mut egui::Ui, fd: &FrameData, usage_lang: &str, (title, edge): (Vec<(String, Color32)>, Color32)) -> Option<&'static str> {
         let FrameData { run, last, note, model, effort, st_json, .. } = fd;
         let auto = fd.auto;
         let mut set_usage_lang: Option<&'static str> = None;
         let bar = |ui: &mut egui::Ui| set_usage_lang = Self::usage_lang_bar(ui, usage_lang);
         titled_bar(ui, title, edge, bar, |ui| {
-            ui.set_height(usage_h.max(60.0));
+            ui.set_height(ui.available_height());
             // (both ways: in the wide column's half box a long line scrolls instead of widening the box
             // over the map's)
             egui::ScrollArea::both().id_salt("usage").auto_shrink([false, false]).show(ui, |ui| {
@@ -945,80 +774,8 @@ impl App {
         set_usage_lang
     }
 
-    /// The game screen in its column, with the display filter drawn over it; a DS's bottom screen takes the mouse.
-    fn screen_view(&self, ui: &mut egui::Ui, ctx: &egui::Context, fd: &FrameData, cols: &Columns, screen_at: &mut Option<Vec<Rect>>, stylus: &mut Option<(i64, i64)>) {
-        let FrameData { game, st_json, .. } = fd;
-        let replaying = fd.replaying;
-        let Columns { total, big, grow, mid_w, .. } = *cols;
-        let mid_w_of = |big: bool| mid_width(total, big);
-        let avail = ui.available_width();
-        let ppp = ctx.pixels_per_point();
-        let (w, h) = self.screen.as_ref().map(|t| (t.size()[0] as f32, t.size()[1] as f32)).unwrap_or((240.0, 160.0));
-        // whole multiples of the console's pixels: sharp (while the column slides from one size to the
-        // other, each part goes smoothly from its place at one size to its place at the other)
-        let margin = mid_w - avail;
-        let fit_of = |big: bool| screen_fit(w, h, mid_w_of(big) - margin, total.height() * if big { 0.62 } else { 0.42 }, ppp);
-        let fit = if grow <= 0.0 || grow >= 1.0 { fit_of(big) } else { lerp_fit(&fit_of(false), &fit_of(true), grow) };
-        let (rect, _) = ui.allocate_exact_size(vec2(avail, fit.size.y), Sense::hover());
-        let at = vec2(rect.center().x, rect.top());
-        let parts: Vec<(Rect, Rect)> = fit.parts.iter().map(|(p, uv)| (p.translate(at), *uv)).collect();
-        *screen_at = Some(parts.iter().map(|p| p.0).collect());
-        for (r, uv) in &parts {
-            ui.painter().rect_filled(*r, 0.0, Color32::BLACK);
-            if plain() {
-                ui.painter().rect_filled(*r, 0.0, hex(0x161b22));
-                ui.painter().text(r.center(), Align2::CENTER_CENTER, tr("écran du jeu", "game screen"), FontId::new(15.0, FontFamily::Proportional), col::DIM);
-            } else if let Some(t) = &self.screen {
-                ui.painter().image(t.id(), *r, *uv, Color32::WHITE);
-            }
-        }
-        // a DS: the bottom screen takes the mouse as its stylus (button held = stylus down, wherever it goes)
-        if game["stylus"].as_bool().unwrap_or(false) && parts.len() == 2 && !replaying {
-            let bottom = parts[1].0;
-            let resp = ui
-                .interact(bottom, egui::Id::new("ds-stylus"), Sense::click_and_drag())
-                .on_hover_cursor(egui::CursorIcon::Crosshair)
-                .on_hover_text(tr(
-                    "écran tactile : clique ou trace avec la souris, c'est le stylet (l'agent se met en pause)",
-                    "touch screen: click or draw with the mouse, it is the stylus (the agent pauses)",
-                ));
-            if resp.is_pointer_button_down_on() {
-                if let Some(p) = ctx.pointer_latest_pos() {
-                    let x = ((p.x - bottom.left()) / bottom.width() * 256.0).clamp(0.0, 255.0) as i64;
-                    let y = ((p.y - bottom.top()) / bottom.height() * 192.0).clamp(0.0, 191.0) as i64;
-                    *stylus = Some((x, y));
-                }
-            }
-        }
-        // display filters drawn over the picture: the LCD's grid, a television's lines
-        let look = st_json["look"].as_str().unwrap_or("net");
-        for (r, uv) in &parts {
-            // (the part's console pixels; one of them, in points)
-            let (pw, ph) = ((uv.width() * w).round() as usize, (uv.height() * h).round() as usize);
-            let cell = r.width() / pw.max(1) as f32;
-            let k = cell * ppp;
-            if look.ends_with("grille") && k >= 3.0 {
-                let line = Stroke::new((cell * 0.16).max(1.0 / ppp), Color32::from_black_alpha(105));
-                for i in 1..pw {
-                    let x = r.left() + i as f32 * cell;
-                    ui.painter().line_segment([pos2(x, r.top()), pos2(x, r.bottom())], line);
-                }
-                for i in 1..ph {
-                    let y = r.top() + i as f32 * cell;
-                    ui.painter().line_segment([pos2(r.left(), y), pos2(r.right(), y)], line);
-                }
-            } else if look == "lignes" && k >= 2.0 {
-                let dark = (cell / 3.0).max(1.0 / ppp);
-                for i in 0..ph {
-                    let y = r.top() + (i + 1) as f32 * cell - dark;
-                    ui.painter().rect_filled(Rect::from_min_size(pos2(r.left(), y), vec2(r.width(), dark)), 0.0, Color32::from_black_alpha(115));
-                }
-            }
-        }
-    }
-
     /// The map box (drawn, or as text), its view moved and zoomed with the mouse.
-    fn map_panel(&mut self, ui: &mut egui::Ui, ctx: &egui::Context, fd: &FrameData, map_rect: Rect) {
+    pub(super) fn map_panel(&mut self, ui: &mut egui::Ui, ctx: &egui::Context, fd: &FrameData) {
         let FrameData { game, st_json, .. } = fd;
         let map_name = game["map"].as_str().unwrap_or("").to_string();
         let raw = st_json["map_raw"].as_bool().unwrap_or(false);
@@ -1046,7 +803,7 @@ impl App {
                 pan = vec2(d[0], d[1]);
             }
         }
-        let map_box = |ui: &mut egui::Ui| titled(ui, vec![(tr("Carte ", "Map ").into(), col::GOLD), (map_name, col::LIGHT)], hex(0xc9a227), |ui| {
+        titled(ui, vec![(tr("Carte ", "Map ").into(), col::GOLD), (map_name, col::LIGHT)], hex(0xc9a227), |ui| {
             let line_h = fonts::px(13.0) + 8.0;
             let avail = ui.available_size();
             let body = vec2(avail.x, (avail.y - line_h).max(40.0));
@@ -1064,7 +821,6 @@ impl App {
                 flip_raw = true;
             }
         });
-        ui.scope_builder(egui::UiBuilder::new().max_rect(map_rect), map_box);
         self.map_pan = pan;
         self.map_zoom = zoom;
         if flip_raw {
@@ -1166,72 +922,35 @@ impl App {
         flip
     }
 
-    /// The game screen alone over everything (Maj+F11), growing from its place in the column.
-    fn solo_screen(&mut self, ctx: &egui::Context, cols: &Columns) {
-        let (total, size_secs) = (cols.total, cols.size_secs);
-        let alone = ctx.animate_bool_with_time_and_easing(egui::Id::new("screen-alone"), self.solo, size_secs, egui::emath::easing::cubic_in_out);
-        if alone > 0.0 {
-            egui::Area::new(egui::Id::new("solo-screen")).order(egui::Order::Foreground).fixed_pos(total.min).show(ctx, |ui| {
-                let (r, _) = ui.allocate_exact_size(total.size(), if self.solo { Sense::click() } else { Sense::hover() });
-                let p = ui.painter();
-                p.rect_filled(r, 0.0, Color32::BLACK.gamma_multiply(alone));
-                let ppp = ctx.pixels_per_point();
-                let (w, h) = self.screen.as_ref().map(|t| (t.size()[0] as f32, t.size()[1] as f32)).unwrap_or((240.0, 160.0));
-                // (a DS's two screens side by side when they are as big that way: see screen_fit)
-                let fit = screen_fit(w, h, r.width(), r.height() - 22.0, ppp);
-                let at = vec2(r.center().x, r.center().y - 9.0 - fit.size.y / 2.0);
-                let full: Vec<(Rect, Rect)> = fit.parts.iter().map(|(q, uv)| (q.translate(at), *uv)).collect();
-                let from = self.screen_at.clone().filter(|f| f.len() == full.len()).unwrap_or_else(|| full.iter().map(|q| q.0).collect());
-                for ((to, uv), from) in full.iter().zip(from) {
-                    let img = if alone >= 1.0 { *to } else { Rect::from_min_max(from.min.lerp(to.min, alone), from.max.lerp(to.max, alone)) };
-                    if plain() {
-                        p.rect_filled(img, 0.0, hex(0x161b22));
-                        p.text(img.center(), Align2::CENTER_CENTER, tr("écran du jeu", "game screen"), FontId::new(15.0, FontFamily::Proportional), col::DIM);
-                    } else if let Some(t) = &self.screen {
-                        p.image(t.id(), img, *uv, Color32::WHITE);
-                    }
-                }
-                let back = tr("Échap ou Maj+F11 : revenir à la fenêtre complète", "Esc or Shift+F11: back to the whole window");
-                p.text(pos2(r.center().x, r.bottom() - 4.0), Align2::CENTER_BOTTOM, back, mono(12.0), col::DIM.gamma_multiply(alone));
-            });
-        }
-    }
-
-    /// The left column: the live feed, with its explanations and translation switches.
-    fn feed_panel(&mut self, ctx: &egui::Context, fd: &FrameData, partial: Option<Vec<Span>>) {
+    /// The live feed, with its explanations and translation switches.
+    pub(super) fn feed_panel(&mut self, ui: &mut egui::Ui, fd: &FrameData) {
         let FrameData { st_json, game_name, .. } = fd;
-        // --- left: the live feed -----------------------------------------------------------------
-        // the side panels' margins (8 across, 2 down; a central panel has 8 all round): the three columns' boxes
-        // start and end on the same lines
-        let feed_frame = egui::Frame::central_panel(&ctx.style()).inner_margin(Margin { left: 6, right: 2, top: 2, bottom: 2 });
-        egui::CentralPanel::default().frame(feed_frame).show(ctx, |ui| {
-            let mut explain = st_json["explain"].as_str().unwrap_or("off").to_string();
-            if explain == "jp" && game_name != "green" {
-                explain = "fr".into();
-            }
-            let mut pick: Option<&str> = None;
-            let translate_on = st_json["translate"].as_bool().unwrap_or(true);
-            let mut set_translate: Option<bool> = None;
-            let jp_game = game_name == "green";
-            let mut opts = vec![
-                ("EN", "en", tr("au survol d'une ligne : une bulle en anglais dit ce qu'elle veut dire", "over a line: a bubble in English says what it means")),
-                ("FR", "fr", tr("au survol d'une ligne : une bulle en français dit ce qu'elle veut dire", "over a line: a bubble in French says what it means")),
-                ("off", "off", tr("pas de bulle au survol des lignes", "no bubble over the lines")),
-            ];
-            if jp_game {
-                opts.insert(0, ("JP", "jp", tr("au survol d'une ligne : une bulle en japonais dit ce qu'elle veut dire", "over a line: a bubble in Japanese says what it means")));
-            }
-            let bar = |ui: &mut egui::Ui| (pick, set_translate) = Self::feed_bar(ui, &opts, &explain, translate_on);
-            titled_bar(ui, vec![(tr("Flux en direct", "Live feed").into(), col::BLUE)], hex(0x3e5f8a), bar, |ui| {
-                self.feed_view(ui, partial, &explain);
-            });
-            if let Some(code) = pick {
-                self.set_explain(code);
-            }
-            if let Some(on) = set_translate {
-                self.worker.st.lock().unwrap().set("translate", json!(on));
-            }
+        let mut explain = st_json["explain"].as_str().unwrap_or("off").to_string();
+        if explain == "jp" && game_name != "green" {
+            explain = "fr".into();
+        }
+        let mut pick: Option<&str> = None;
+        let translate_on = st_json["translate"].as_bool().unwrap_or(true);
+        let mut set_translate: Option<bool> = None;
+        let jp_game = game_name == "green";
+        let mut opts = vec![
+            ("EN", "en", tr("au survol d'une ligne : une bulle en anglais dit ce qu'elle veut dire", "over a line: a bubble in English says what it means")),
+            ("FR", "fr", tr("au survol d'une ligne : une bulle en français dit ce qu'elle veut dire", "over a line: a bubble in French says what it means")),
+            ("off", "off", tr("pas de bulle au survol des lignes", "no bubble over the lines")),
+        ];
+        if jp_game {
+            opts.insert(0, ("JP", "jp", tr("au survol d'une ligne : une bulle en japonais dit ce qu'elle veut dire", "over a line: a bubble in Japanese says what it means")));
+        }
+        let bar = |ui: &mut egui::Ui| (pick, set_translate) = Self::feed_bar(ui, &opts, &explain, translate_on);
+        titled_bar(ui, vec![(tr("Flux en direct", "Live feed").into(), col::BLUE)], hex(0x3e5f8a), bar, |ui| {
+            self.feed_view(ui, fd.partial.clone(), &explain);
         });
+        if let Some(code) = pick {
+            self.set_explain(code);
+        }
+        if let Some(on) = set_translate {
+            self.worker.st.lock().unwrap().set("translate", json!(on));
+        }
     }
 
     /// The feed box's bar (see `feed_panel`): the explanations' language among `opts`, and the translation's
@@ -1244,7 +963,7 @@ impl App {
             pick = Some(opts[i].1);
         }
         ui.add_space(6.0);
-        ui.label(RichText::new(tr("explications", "explanations")).font(mono(12.0)).color(col::DIM));
+        ui.label(RichText::new(tr("Explications", "Explanations")).font(mono(12.0)).color(col::DIM));
         if crate::translate::available() {
             ui.add_space(14.0);
             let tip = tr(
@@ -1255,7 +974,7 @@ impl App {
                 set_translate = Some(i == 0);
             }
             ui.add_space(6.0);
-            ui.label(RichText::new(tr("traduction", "translation")).font(mono(12.0)).color(col::DIM));
+            ui.label(RichText::new(tr("Traduction", "Translation")).font(mono(12.0)).color(col::DIM));
         }
         (pick, set_translate)
     }
@@ -1274,8 +993,13 @@ impl App {
         if self.pad_menu {
             self.pad_view(ctx);
         }
-        if self.picker.is_some() {
+        if self.picker == Some(Pick::Look) {
+            self.look_view(ctx);
+        } else if self.picker.is_some() {
             self.picker_view(ctx);
+        }
+        if self.layout_menu {
+            self.layout_view(ctx);
         }
         self.copy_menu_view(ctx);
         self.lightbox_view(ctx);

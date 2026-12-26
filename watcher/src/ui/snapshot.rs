@@ -149,6 +149,7 @@ impl App {
             Ok("effort") => self.open_picker(Pick::Effort),
             Ok("speed") => self.open_picker(Pick::Speed),
             Ok("look") => self.open_picker(Pick::Look),
+            Ok("layout") => self.layout_menu = true,
             Ok("palette") => self.open_picker(Pick::Palette),
             Ok("feed-drag") | Ok("feed-drag-gone") | Ok("feed-slide") => {
                 let mut d = self.dash.lock().unwrap();
@@ -213,6 +214,11 @@ impl App {
             if let Ok(at) = std::env::var("CLAUDE_POKEMON_SNAPSHOT_CLICK") {
                 // test: "x,y@seconds": the mouse pressed there at that time, held 0.4 s
                 snapshot_click(s, raw, &at);
+            }
+            if let Ok(at) = std::env::var("CLAUDE_POKEMON_SNAPSHOT_DRAG") {
+                // test: "x,y>x2,y2@seconds": the mouse pressed there at that time, moved, let go 1.5 s later
+                // ("…@6+": kept down)
+                snapshot_drag(s, raw, &at);
             }
             if let Ok(keys) = std::env::var("CLAUDE_POKEMON_SNAPSHOT_KEYS") {
                 snapshot_keys(s, raw, &keys);
@@ -335,15 +341,20 @@ impl App {
     }
 }
 
-/// Test: the mouse of CLAUDE_POKEMON_SNAPSHOT_CLICK ("x,y@seconds"): moved there, pressed at that time, held 0.4 s.
+/// Test: the mouse of CLAUDE_POKEMON_SNAPSHOT_CLICK ("x,y@seconds"; "Rx,y@seconds": the right button): moved there,
+/// pressed at that time, held 0.4 s.
 fn snapshot_click(s: &mut Snapshot, raw: &mut egui::RawInput, at: &str) {
     let (xy, t0) = at.split_once('@').unwrap_or((at, "7"));
+    let (which, xy) = match xy.trim().strip_prefix('R') {
+        Some(rest) => (egui::PointerButton::Secondary, rest),
+        None => (egui::PointerButton::Primary, xy),
+    };
     let xy: Vec<f32> = xy.split(',').filter_map(|v| v.trim().parse().ok()).collect();
     let (t, t0) = (s.t0.elapsed().as_secs_f32(), t0.trim().parse::<f32>().unwrap_or(7.0));
     if xy.len() == 2 && t >= t0 - 0.5 {
         let pos = pos2(xy[0], xy[1]);
         raw.events.push(egui::Event::PointerMoved(pos));
-        let button = |pressed| egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
+        let button = |pressed| egui::Event::PointerButton { pos, button: which, pressed, modifiers: Default::default() };
         if t >= t0 && s.keys_done >> 29 & 1 == 0 {
             s.keys_done |= 1 << 29;
             raw.events.push(button(true));
@@ -355,6 +366,28 @@ fn snapshot_click(s: &mut Snapshot, raw: &mut egui::RawInput, at: &str) {
     }
 }
 
+/// Test: the drag of CLAUDE_POKEMON_SNAPSHOT_DRAG ("x,y>x2,y2@seconds", then "+" to keep the button down).
+fn snapshot_drag(s: &mut Snapshot, raw: &mut egui::RawInput, at: &str) {
+    let Some(((from, to), t0)) = at.split_once('@').and_then(|(way, t)| Some((way.split_once('>')?, t))) else { return };
+    let point = |v: &str| v.split_once(',').and_then(|(x, y)| Some(pos2(x.trim().parse().ok()?, y.trim().parse().ok()?)));
+    let (Some(a), Some(b), Ok(start)) = (point(from), point(to), t0.trim_end_matches('+').trim().parse::<f32>()) else { return };
+    let t = s.t0.elapsed().as_secs_f32() - start;
+    if t < 0.0 {
+        return;
+    }
+    let button = |pos, pressed| egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
+    let p = a + (b - a) * ((t - 0.4) / 0.6).clamp(0.0, 1.0);
+    if t < 1.7 || t0.ends_with('+') {
+        raw.events.push(egui::Event::PointerMoved(p));
+    }
+    if once(s, t, 24, 0.3) {
+        raw.events.push(button(a, true));
+    }
+    if !t0.ends_with('+') && once(s, t, 25, 1.5) {
+        raw.events.push(button(b, false));
+    }
+}
+
 /// Test: the keys of CLAUDE_POKEMON_SNAPSHOT_KEYS ("F9@6,Ctrl+A@8"), each pressed once its second has come.
 fn snapshot_keys(s: &mut Snapshot, raw: &mut egui::RawInput, keys: &str) {
     let t = s.t0.elapsed().as_secs_f32();
@@ -362,12 +395,13 @@ fn snapshot_keys(s: &mut Snapshot, raw: &mut egui::RawInput, keys: &str) {
         let Some((name, at)) = item.split_once('@') else { continue };
         if s.keys_done & (1 << i) == 0 && at.trim().parse::<f32>().is_ok_and(|a| t >= a) {
             s.keys_done |= 1 << i;
-            // ("Ctrl+A@8": with Ctrl held)
-            let (ctrl, name) = match name.trim().strip_prefix("Ctrl+") {
-                Some(rest) => (true, rest),
-                None => (false, name.trim()),
+            // ("Ctrl+A@8", "Shift+F6@8": with that key held)
+            let (modifiers, name) = match name.trim().split_once('+') {
+                Some(("Ctrl", rest)) => (egui::Modifiers::COMMAND, rest),
+                Some(("Shift", rest)) => (egui::Modifiers::SHIFT, rest),
+                _ => (Default::default(), name.trim()),
             };
-            let modifiers = if ctrl { egui::Modifiers::COMMAND } else { Default::default() };
+            raw.modifiers = modifiers;
             if let Some(key) = Key::from_name(name) {
                 raw.events.push(egui::Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers });
             }

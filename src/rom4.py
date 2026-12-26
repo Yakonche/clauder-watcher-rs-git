@@ -113,6 +113,24 @@ class Rom:
         start, end = struct.unpack("<II", self.read(self.fat + 8 * fid, 8))
         return self.read(start, end - start)
 
+    def part(self, path, n):
+        """File n of the NARC archive at `path`, read alone (the maps' terrain: 60 MB of them); b"" when there is none."""
+        fid = self.find(path.split("/"))
+        if fid is None or n < 0:
+            return b""
+        start, _ = struct.unpack("<II", self.read(self.fat + 8 * fid, 8))
+        head = self.read(start, 16)
+        if head[:4] != b"NARC":
+            return b""
+        at = start + struct.unpack_from("<H", head, 12)[0]
+        size, count = struct.unpack("<II", self.read(at + 4, 8))
+        if n >= count:
+            return b""
+        a, b = struct.unpack("<II", self.read(at + 12 + 8 * n, 8))
+        at += size                                                    # past BTAF
+        at += struct.unpack("<I", self.read(at + 4, 4))[0] + 8        # past BTNF, and GMIF's own header
+        return self.read(at + a, b - a)
+
     def find(self, parts, folder=0xF000):
         sub, first, _ = struct.unpack("<IHH", self.read(self.fnt + 8 * (folder & 0xFFF), 8))
         at, fid = self.fnt + sub, first

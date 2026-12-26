@@ -1129,15 +1129,15 @@ fn chip(ui: &mut egui::Ui, label: &str, on: bool, tip: &str) -> bool {
     let caps = ui.fonts(|f| f.layout_no_wrap("HXE0".into(), mono(12.0), Color32::WHITE)).mesh_bounds;
     let h = (caps.height() + 10.0).round();
     let colour = if on { Color32::BLACK } else { col::GREY };
-    let galley = ui.painter().layout_no_wrap(label.to_string(), mono(12.0), colour);
+    let galley = ui.painter().layout_no_wrap(fonts::capital(label), mono(12.0), colour);
     let (rect, resp) = ui.allocate_exact_size(vec2(galley.size().x + 12.0, h), Sense::click());
     if on {
         ui.painter().rect_filled(rect, 3.0, col::CLAUDE);
     } else if resp.hovered() {
         ui.painter().rect_filled(rect, 3.0, hex(0x2a2f38));
     }
-    let ink = if galley.mesh_bounds.is_positive() { galley.mesh_bounds } else { caps };
-    let at = pos2(rect.center().x - galley.size().x / 2.0, (rect.center().y - ink.center().y).round());
+    let middle = fonts::word_middle(label, galley.mesh_bounds, caps);
+    let at = pos2(rect.center().x - galley.size().x / 2.0, (rect.center().y - middle).round());
     ui.painter().galley(at, galley, colour);
     resp.on_hover_text(tip).clicked()
 }

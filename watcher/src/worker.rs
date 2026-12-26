@@ -12,7 +12,7 @@ use std::collections::VecDeque;
 use std::io::{BufRead, BufReader, Read};
 use std::os::windows::process::CommandExt;
 use std::process::{Child, Command, Stdio};
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::mpsc::Sender;
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
@@ -128,6 +128,8 @@ pub struct Worker {
     pad_tx: Mutex<Option<Sender<Vec<&'static str>>>>,
     /// the owner's mouse on a DS's touch screen, sent in order
     stylus_tx: Mutex<Option<Sender<Option<(i64, i64)>>>>,
+    /// how many times the console's size a DS's 3D graphics are wanted (the window's display)
+    hd: AtomicUsize,
     /// the models of this Claude login (id, display name), newest first; empty until read (or unreadable)
     pub models: Mutex<Vec<(String, String)>>,
     /// the game whose recording is being played again: no agent step, the feed comes from the recording
@@ -200,6 +202,7 @@ impl Worker {
             pad_holding: AtomicBool::new(false),
             pad_tx: Mutex::new(None),
             stylus_tx: Mutex::new(None),
+            hd: AtomicUsize::new(1),
             models: Mutex::new(Vec::new()),
             replay: Mutex::new(None),
             replay_seq: AtomicU64::new(0),
@@ -656,6 +659,11 @@ impl Worker {
         if !replaying && g["speed"].as_i64().is_some_and(|s| s != want) {
             let _ = sys::send(&json!({"op": "speed", "n": want}), Duration::from_secs(10));
         }
+        // the 3D graphics' size, for where the window shows them (a new server starts at the console's)
+        let hd = self.hd.load(Ordering::Relaxed) as i64;
+        if g["hd"].as_i64().is_some_and(|n| n != hd) {
+            let _ = sys::send(&json!({"op": "hd", "scale": hd}), Duration::from_secs(10));
+        }
         // the volume of the header's slider (a new server starts silent)
         let vol = self.volume();
         if g["volume"].as_i64().is_some_and(|v| v != vol) {
@@ -740,6 +748,11 @@ impl Worker {
     /// The game's volume, 0..100 (0 = no sound, the default): the header's slider.
     pub fn volume(&self) -> i64 {
         self.st.lock().unwrap().0["volume"].as_i64().unwrap_or(0).clamp(0, 100)
+    }
+
+    /// How many times the console's size a DS's 3D graphics are wanted (the game follows, see on_peek).
+    pub fn want_hd(&self, n: usize) {
+        self.hd.store(n, Ordering::Relaxed);
     }
 
     /// Sets the volume (the game follows within a quarter of a second, see poll_game).

@@ -6,7 +6,7 @@
 //! Sent changes stay shown as pending until the game has them (or the game being played changes): they are not
 //! sent twice.
 
-use crate::fonts::mono;
+use crate::fonts::{self, mono};
 use crate::model::{col, hex, tr};
 use crate::ui::IconOf;
 use eframe::egui::{self, pos2, vec2, Align, Align2, Color32, FontFamily, FontId, Layout, Rect, Sense, Stroke, StrokeKind};
@@ -89,9 +89,9 @@ fn chip(ui: &mut egui::Ui, text: &str, mark: Mark, tip: &str) -> egui::Response 
             p.rect(rect, 4.0, fill, Stroke::new(1.0, hex(0x2a3340)), StrokeKind::Inside);
         }
     }
-    // centred on the word's own ink (the line box puts words high)
-    let ink = if galley.mesh_bounds.is_positive() { galley.mesh_bounds } else { caps };
-    let at = pos2(rect.center().x - galley.size().x / 2.0, (rect.center().y - ink.center().y).round());
+    // centred on the capitals' ink (the line box puts words high)
+    let middle = fonts::word_middle(text, galley.mesh_bounds, caps);
+    let at = pos2(rect.center().x - galley.size().x / 2.0, (rect.center().y - middle).round());
     p.galley(at, galley, colour);
     resp.on_hover_text(tip)
 }
@@ -210,9 +210,9 @@ pub fn view(ui: &mut egui::Ui, g: &Value, lang: &str, st: &mut OptState, icon: I
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 4.0;
             let tip = tr("la légende des couleurs", "what the colours mean");
-            chip(ui, tr("dans le jeu", "in the game"), Mark::Game, tip);
-            chip(ui, tr("voulu", "wanted"), Mark::Wanted, tip);
-            chip(ui, tr("envoyé, en attente", "sent, pending"), Mark::Pending, tip);
+            chip(ui, tr("Dans le jeu", "In the game"), Mark::Game, tip);
+            chip(ui, tr("Voulu", "Wanted"), Mark::Wanted, tip);
+            chip(ui, tr("Envoyé, en attente", "Sent, pending"), Mark::Pending, tip);
         });
         ui.add_space(6.0);
         egui::ScrollArea::vertical().id_salt("options").auto_shrink([false, false]).show(ui, |ui| {

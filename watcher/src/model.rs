@@ -524,9 +524,14 @@ impl Settings {
         o.entry("font_size").or_insert(json!(14.0));
         o.entry("explain").or_insert(json!("off")); // explanations under the feed lines: off, fr, en
         o.entry("map_raw").or_insert(json!(false));
-        o.entry("screen_size").or_insert(json!("normal")); // the game screen's column: normal, grand
+        o.entry("screen_size").or_insert(json!("normal")); // the boxes' places: normal, grand, perso (`layout`)
         o.entry("translate").or_insert(json!(true)); // hover bubble: Claude's lines in the panel's language (models\)
-        o.entry("look").or_insert(json!("net")); // the screen's display filter (F6): net, lisse, grille, lignes, lcd, lcd-grille
+        o.entry("look").or_insert(json!("net")); // the screen's display filter (F6): ui/looks.rs LOOKS
+        o.entry("hd3d").or_insert(json!(true)); // a DS's 3D graphics in high resolution
+        o.entry("smooth").or_insert(json!(0)); // pictures a second made between the game's own: 0 (none), 60, 120
+        o.entry("layout").or_insert(Value::Null); // the owner's own layout (ui/layout.rs), null = none
+        o.entry("hidden").or_insert(json!([])); // the boxes hidden
+        o.entry("ds_screens").or_insert(json!("both")); // a DS's screens: both (one box), split, top, bottom
         o.entry("volume").or_insert(json!(0)); // game sound 0..100, 0 = silent (header slider, F7)
         o.entry("pad_resume_s").or_insert(json!(30)); // controller left alone that long: the agent resumes (0 = never) // map panel: the ./g map text instead of the drawing
         o.entry("spend").or_insert(json!({}));

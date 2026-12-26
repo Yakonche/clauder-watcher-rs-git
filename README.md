@@ -199,7 +199,8 @@ minutes, the next ones a few seconds.
 | F2 | auto mode (Claude chains the steps) |
 | F3 | stop the running step |
 | F4 / F5 | menu of your Claude account's models (Fable, Opus, Sonnet, Haiku…) / effort (low → max); picked during a step, the step goes on with the new setting |
-| F6 | screen filter (sharp, smooth, LCD grid, scanlines, period colours); "palette" button: colours of the black-and-white games (GBC palettes, original green, grey) |
+| F6 | screen filter, each with an example picture (sharp, smooth, pixel art: Scale2x / HQx / xBRZ, LCD grid, scanlines, period colours), smoothness (the game's own pictures, 60 or 120 a second), DS 3D graphics in high definition; "Palette" button: colours of the black-and-white games (GBC palettes, original green, grey) |
+| Shift+F6 | window layout: boxes shown or hidden, a DS's two screens together, apart or only one. Drag a box's title to move it, the space between two boxes to resize |
 | F7 | sound off / on (the slider at the top sets the volume; 0 by default) |
 | F8 | game menu (arrows or WASD / ZQSD, Enter); its "Relectures" tab plays a recording |
 | F9 | speed menu: Claude's commands ×1 to ×5 (while it thinks the game runs at real speed) |

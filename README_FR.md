@@ -209,7 +209,8 @@ Rust prend plusieurs minutes, les suivantes quelques secondes.
 | F2 | mode auto (Claude enchaîne les étapes) |
 | F3 | arrêter l'étape en cours |
 | F4 / F5 | menu des modèles de votre compte Claude (Fable, Opus, Sonnet, Haiku…) / effort (low → max) ; choisi pendant une étape, elle continue avec le nouveau réglage |
-| F6 | filtre de l'écran (net, lissé, grille LCD, lignes, couleurs d'époque) ; bouton « palette » : couleurs des jeux en noir et blanc (palettes GBC, vert d'origine, gris) |
+| F6 | filtre de l'écran, chacun avec une image d'exemple (net, lissé, pixel art : Scale2x / HQx / xBRZ, grille LCD, lignes, couleurs d'époque), fluidité (les images du jeu, 60 ou 120 par seconde), graphismes 3D des jeux DS en haute définition ; bouton « Palette » : couleurs des jeux en noir et blanc (palettes GBC, vert d'origine, gris) |
+| Maj+F6 | disposition de la fenêtre : cadres affichés ou masqués, les deux écrans d'une DS ensemble, séparés ou un seul. Glisser le titre d'un cadre le déplace, glisser l'espace entre deux cadres les redimensionne |
 | F7 | couper / remettre le son (le curseur en haut règle le volume ; 0 par défaut) |
 | F8 | menu des jeux (flèches ou ZQSD / WASD, Entrée) ; son onglet « Relectures » rejoue un enregistrement |
 | F9 | menu de vitesse : commandes de Claude ×1 à ×5 (quand il réfléchit, le jeu tourne à vitesse réelle) |

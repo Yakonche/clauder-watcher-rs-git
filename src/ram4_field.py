@@ -5,6 +5,7 @@ import time
 
 import numpy as np
 
+import ds_ground
 import ds_photo
 import games
 import rom4
@@ -399,6 +400,47 @@ class Gen4Field:
             offx = offz = 0
         return pieces, max(1, min(width, 64)), offx, offz
 
+    # The terrain in the ROM: a file per piece, its first section 32x32 attributes, as loaded in memory (checked in
+    # Platinum: a house, the League, the Spear Pillar). Its header: the sizes of its sections (terrain, objects, model,
+    # heights); HeartGold / SoulSilver: then the sounds (u16 0x1234, their size), before the terrain.
+    LANDS = {"pt": "fielddata/land_data/land_data.narc", "dp": "fielddata/land_data/land_data_release.narc",
+             "hgss": "a/0/6/5"}
+
+    def rom_land(self):
+        """land() from the ROM, the pieces around the player. For the window's map in a battle (or a full screen
+        menu): the game unloads the map meanwhile, its characters and their places stay."""
+        m, at, p = self.map_id(), self.headers(), self.player()
+        if not p or not at or not isinstance(m, int) or not 0 <= m < 1024:
+            return {}, 1, 0, 0
+        f = self.matrix_file(self.map_header.get(self.ram(), "map_matrix", at + self.H_SIZE * m))
+        if f is None:
+            return {}, 1, 0, 0
+        width, height, maps, heights, name = f[:5]
+        lands = 5 + name + 2 * width * height * bool(maps) + width * height * bool(heights)
+        pieces, i0, j0 = {}, (p[2] - 16) // 32, (p[3] - 16) // 32   # (the four nearest, as the game loads them)
+        for j in range(max(0, j0), min(height, j0 + 2)):
+            for i in range(max(0, i0), min(width, i0 + 2)):
+                k = j * width + i
+                piece = self.rom_piece(int.from_bytes(f[lands + 2 * k:lands + 2 * k + 2], "little"))
+                if piece is not None:
+                    pieces[k] = piece
+        return pieces, width, 0, 0
+
+    def rom_piece(self, n):
+        """The 32x32 attributes of the ROM's terrain file n, None when there is none; kept once read."""
+        kept = self.__dict__.setdefault("_rom_pieces", {})
+        if n not in kept:
+            try:
+                d = rom4.Rom(games.rom_path(self.name)).part(self.LANDS[self.family], n)
+                at = 16
+                if self.family == "hgss":
+                    at += 4 + int.from_bytes(d[18:20], "little")
+                ok = len(d) >= at + 2048 and int.from_bytes(d[:4], "little") == 2048
+                kept[n] = np.frombuffer(d, "<u2", 1024, at).reshape(32, 32) if ok else None
+            except (OSError, ValueError, struct.error):
+                kept[n] = None
+        return kept[n]
+
     def tile(self, land, x, z):
         """Attributes of the tile (x, z), None when its piece of map is not loaded."""
         pieces, width, offx, offz = land
@@ -507,10 +549,10 @@ class Gen4Field:
             return "#"
         return kind or "."
 
-    def walk_grid(self):
+    def walk_grid(self, land=None):
         """({(x, z): character} of every loaded tile, the characters' tiles, (x, z) of the player, {(x, z):
-        direction} of the doors that are entered one way only)."""
-        land = self.land()
+        direction} of the doors that are entered one way only). land: self.land()'s when not given."""
+        land = land or self.land()
         pieces, width, offx, offz = land
         grid, ways, doors = {}, {}, self.warp_tiles()
         for index, piece in pieces.items():
@@ -557,17 +599,22 @@ class Gen4Field:
         b = self.map_header.get(self.ram(), "map_type", at + self.H_SIZE * m)
         return {3: "cave", 4: "building"}.get(b & MAP_TYPE_MASK[self.family], "outside")
 
-    def matrix_maps(self, mx):
-        """(width, height, the map of each piece) of the ROM's matrix mx; None when it names no map per piece (a
-        building's). A matrix: u8 width, u8 height, u8 has maps, u8 has heights, u8 length of its name, the name,
-        then u16 maps (checked: Platinum's Route 204 and HeartGold's Route 29 at the player's piece)."""
+    def matrix_file(self, mx):
+        """The ROM's matrix mx (see matrix_maps), None when there is none."""
         if not hasattr(self, "_matrices"):
             try:
                 self._matrices = rom4.narc(rom4.Rom(games.rom_path(self.name)).file(self.MATRICES[self.family]) or b"")
             except (OSError, ValueError):
                 self._matrices = []
         f = self._matrices[mx] if 0 <= mx < len(self._matrices) else b""
-        if len(f) < 5 or not f[2] or not f[0] * f[1] or 5 + f[4] + 2 * f[0] * f[1] > len(f):
+        return f if len(f) >= 5 else None
+
+    def matrix_maps(self, mx):
+        """(width, height, the map of each piece) of the ROM's matrix mx; None when it names no map per piece (a
+        building's). A matrix: u8 width, u8 height, u8 has maps, u8 has heights, u8 length of its name, the name,
+        then u16 maps (checked: Platinum's Route 204 and HeartGold's Route 29 at the player's piece)."""
+        f = self.matrix_file(mx)
+        if f is None or not f[2] or not f[0] * f[1] or 5 + f[4] + 2 * f[0] * f[1] > len(f):
             return None
         return f[0], f[1], struct.unpack_from(f"<{f[0] * f[1]}H", f, 5 + f[4])
 
@@ -589,17 +636,19 @@ class Gen4Field:
 
     def full_map(self):
         """The window's minimap (ram4.ds_full_map): walk_grid's tiles, where each door leads (the place of the map
-        its warp names), the map's objects, the places beside it on the overworld. None off the map."""
-        grid, _, me, _ = self.walk_grid()
+        its warp names), the map's objects, the places beside it on the overworld. In a battle too (`rom_land`). None
+        off the map."""
+        land = self.land()
+        if not land[0]:
+            land = self.rom_land()
+        grid, _, me, _ = self.walk_grid(land)
         if not grid or me is None:
             return None
-        m, doors, land = self.map_id(), self.warp_tiles(), []
-        grid = self.no_filler(grid, m)
+        m, doors = self.map_id(), self.warp_tiles()
+        grid = self.no_filler(grid, m, land)
 
         def dest(x, z):
-            if not land:
-                land.append(self.land())
-            t = self.tile(land[0], x, z)
+            t = self.tile(land, x, z)
             d = self.door_dest(t, x, z, doors) if doors and t is not None else None
             if d is None:
                 return "scène du jeu" if doors and (x, z) in doors[1] else "lieu inconnu"
@@ -607,9 +656,9 @@ class Gen4Field:
             return self.place(d) or ("sortie (carte précédente)" if d >= 0xFFF else f"carte {d}")
         objects = self.map_objects()
         return ds_full_map(self, m, grid, me, objects, dest, self.exits(m, *me), self.zone_space(m),
-                           self.photo(m, me, objects))
+                           self.photo(m, me, objects, grid))
 
-    def no_filler(self, grid, m):
+    def no_filler(self, grid, m, land):
         """grid without the overworld's filler pieces: the cells of matrix 0 that name no map (0) are loaded like
         the others, all blocked tiles of kind 0, and the game draws sea or land there (beside Route 223, x 800..831,
         a band of "obstacle" on the minimap); the window shows them as off the map."""
@@ -618,7 +667,7 @@ class Gen4Field:
             return grid
         if self.map_header.get(self.ram(), "map_matrix", at + self.H_SIZE * m):
             return grid
-        got, (_, width, offx, offz) = self.matrix_maps(0), self.land()
+        got, (_, width, offx, offz) = self.matrix_maps(0), land
         if not got or got[0] != width:
             return grid
         ids = got[2]
@@ -628,16 +677,33 @@ class Gen4Field:
             return not 0 <= k < len(ids) or ids[k] != 0
         return {p: c for p, c in grid.items() if real(*p)}
 
-    def photo(self, m, me, objects):
-        """The real colours of the map's tiles seen so far on the top screen (ds_photo), a photo taken now when it
-        can be: {(x, z): 0xRRGGBB}; {} for a game whose camera is not known."""
+    def photo(self, m, me, objects, grid=()):
+        """The real colours of the map's tiles, {(x, z): 0xRRGGBB} (ds_ground.map_colours)."""
         at = self.headers()
         if self.family not in ds_photo.FAMILIES or not at or not isinstance(m, int) or not 0 <= m < 1024:
             return {}
         mx = self.map_header.get(self.ram(), "map_matrix", at + self.H_SIZE * m)
         key = f"m{mx}" if mx == 0 else f"m{mx}-{m}"   # (the overworld's maps share matrix 0's coordinates)
         try:
-            ph = ds_photo.photograph(self, key, [(o["x"], o["y"]) for o in objects], me)
-        except Exception:  # noqa: BLE001  (a photo must never lose the map)
+            return ds_ground.map_colours(self, key, self.ground_cells(m, mx, grid), objects, me)
+        except Exception:  # noqa: BLE001  (its colours must never lose the map)
             return {}
-        return ph.colours(key)
+
+    def ground_cells(self, m, mx, grid):
+        """ds_ground's pieces under the tiles of `grid`: {(column, row): (files, area, season 0)}; a piece's area is
+        its own map's, the map m's when the matrix names none."""
+        f = self.matrix_file(mx)
+        if f is None:
+            return {}
+        w, h, maps, _, n = f[:5]
+        files = struct.unpack_from(f"<{w * h}H", f, len(f) - 2 * w * h)
+        of_map = struct.unpack_from(f"<{w * h}H", f, 5 + n) if maps else (0,) * (w * h)
+        at, field = self.headers(), {"hgss": "area_data_bank"}.get(self.family, "area_data_archive")
+
+        def area(k):
+            return self.map_header.get(self.ram(), field, at + self.H_SIZE * (of_map[k] or m))
+        # (a piece's height, u8, in halves of a tile)
+        high = f[5 + n + 2 * w * h * bool(maps):] if f[3] else bytes(w * h)
+        cells = ds_ground.round_about({(x // 32, z // 32) for x, z in grid}, w, h,
+                                      lambda k: files[k] if files[k] != 0xFFFF else None, lambda k: 8 * high[k])
+        return {(i, j): (around, area(j * w + i), 0) for (i, j), around in cells.items()}

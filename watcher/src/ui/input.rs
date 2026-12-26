@@ -49,7 +49,7 @@ impl App {
         if self.solo && ctx.input(|i| i.key_pressed(Key::Escape)) {
             self.solo = false;
         }
-        if self.editor.is_some() || self.font_menu.is_some() || self.pad_menu || self.picker.is_some() {
+        if self.editor.is_some() || self.font_menu.is_some() || self.pad_menu || self.picker.is_some() || self.layout_menu {
             return; // their own keys (Échap, Ctrl+S) are read where they are drawn
         }
         let (f1, f12) = ctx.input(|i| (i.key_pressed(Key::F1), i.key_pressed(Key::F12)));
@@ -82,6 +82,7 @@ impl App {
                 Key::F3 => Act::Stop,
                 Key::F4 => Act::Model,
                 Key::F5 => Act::Effort,
+                Key::F6 if ctx.input(|i| i.modifiers.shift) => Act::Layout,
                 Key::F6 => Act::Palette,
                 Key::F7 => Act::Sound,
                 Key::F8 => Act::Games,
@@ -241,6 +242,7 @@ impl App {
             Act::Model => self.open_picker(Pick::Model),
             Act::Effort => self.open_picker(Pick::Effort),
             Act::Palette => self.open_picker(Pick::Look),
+            Act::Layout => (self.layout_menu, self.layout_new) = (true, true),
             Act::Colours => self.open_picker(Pick::Palette),
             Act::Sound => self.worker.toggle_sound(),
             Act::Games => self.open_menu(),

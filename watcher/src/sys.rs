@@ -248,7 +248,9 @@ pub struct Frames {
 unsafe impl Send for Frames {}
 
 const HEADER: usize = 12; // counter u32, game frames u32, width u16, height u16
-const SIZE: usize = HEADER + 256 * 384 * 3; // the biggest picture: a DS's two screens, one over the other
+/// A DS's 3D graphics, at most this many times the console's size (the engine's games.HD_MAX).
+pub const HD_MAX: usize = 6;
+const SIZE: usize = HEADER + 256 * 384 * 3 * HD_MAX * HD_MAX; // the biggest picture: a DS's two screens, one over the other
 
 impl Frames {
     pub fn open() -> Option<Frames> {
@@ -268,18 +270,37 @@ impl Frames {
         }
     }
 
-    /// (new picture as RGB + its size, if any; game frame counter)
-    pub fn read(&mut self) -> (Option<(Vec<u8>, usize, usize)>, u32) {
+    /// The engine's new picture, if there is one since the last call.
+    pub fn next(&mut self) -> Option<Frame<'_>> {
         let h = unsafe { std::slice::from_raw_parts(self.view, HEADER) };
         let counter = u32::from_le_bytes([h[0], h[1], h[2], h[3]]);
-        let frames = u32::from_le_bytes([h[4], h[5], h[6], h[7]]);
         let (w, ht) = (u16::from_le_bytes([h[8], h[9]]) as usize, u16::from_le_bytes([h[10], h[11]]) as usize);
-        if counter == self.last || w == 0 || ht == 0 || w * ht * 3 > SIZE - HEADER {
-            return (None, frames);
+        // (the height's high bit: the rows go from the bottom up, as the graphics card gives them)
+        let (h_px, up) = (ht & 0x7fff, ht & 0x8000 != 0);
+        if counter == self.last || w == 0 || h_px == 0 || w * h_px * 3 > SIZE - HEADER {
+            return None;
         }
         self.last = counter;
-        let px = unsafe { std::slice::from_raw_parts(self.view.add(HEADER), w * ht * 3) }.to_vec();
-        (Some((px, w, ht)), frames)
+        let rgb = unsafe { std::slice::from_raw_parts(self.view.add(HEADER), w * h_px * 3) };
+        Some(Frame { count: u32::from_le_bytes([h[4], h[5], h[6], h[7]]), w, h: h_px, up, rgb })
+    }
+}
+
+/// A picture where the engine wrote it: to be used at once, the next one comes over it.
+pub struct Frame<'a> {
+    /// the game's frame counter
+    pub count: u32,
+    pub w: usize,
+    pub h: usize,
+    up: bool,
+    rgb: &'a [u8],
+}
+
+impl Frame<'_> {
+    /// Its rows of RGB, from the top.
+    pub fn rows(&self) -> impl Iterator<Item = &[u8]> {
+        let n = self.w * 3;
+        (0..self.h).map(move |y| &self.rgb[(if self.up { self.h - 1 - y } else { y }) * n..][..n])
     }
 }
 

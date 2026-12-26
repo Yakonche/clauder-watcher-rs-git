@@ -54,7 +54,7 @@ HOST, PORT = games.HOST, games.PORT
 FRAME_TAG, FRAME_HEADER, FRAME_SIZE = games.FRAME_TAG, games.FRAME_HEADER, games.FRAME_SIZE
 PUBLISH_EVERY = 1                    # frames: every picture (59.7 images/s at normal speed)
 PALETTES = tuple(games.DMG_PALETTES)  # DMG colouring modes (the window's "palette" menu)
-DASH_OPS = ("peek", "palette", "sound", "speed", "pad", "stylus", "abort", "note", "replay", "forget")  # answered at once, even during a command
+DASH_OPS = ("peek", "palette", "sound", "speed", "pad", "stylus", "abort", "note", "replay", "forget", "hd")  # answered at once, even during a command
 # ops that a game with its own command module (Game.ops: play4 for the DS games read in memory, ram_pmd for Mystery
 # Dungeon) runs there, and that a game played from the picture (blind) does not have
 ROUTED = ("walk", "goto", "map", "text", "fight", "run", "catch")
@@ -108,7 +108,7 @@ def map_panel(frame):
 
 class Game(PeekMixin, StatesMixin, TextMixin, BattleMixin, MapMixin, FlyMixin):
     # (its methods by theme in game_peek, game_states, game_text, game_battle, game_map, game_fly)
-    def __init__(self, name, headless=True, speed=1, record=True, replay=False):
+    def __init__(self, name, headless=True, speed=1, record=True, replay=False, gl=False):
         self.name = name
         self.states = ROOT / "states" / name
         self.states.mkdir(parents=True, exist_ok=True)
@@ -120,7 +120,7 @@ class Game(PeekMixin, StatesMixin, TextMixin, BattleMixin, MapMixin, FlyMixin):
             self.journal = journal.Journal(name, self.states, games.sha1(games.rom_path(name)))
         # the hour of the console's clock: now, or the recorded one of the session being played again
         epoch = self.rp.start_epoch() if replay else int(time.time())
-        self.emu = emu.create(name, window=not headless, rom=self.rp.rom() if replay else None, clock=epoch)
+        self.emu = emu.create(name, window=not headless, rom=self.rp.rom() if replay else None, clock=epoch, gl=gl)
         if self.journal:  # every button of the game goes through these two
             raw_press, raw_release = self.emu.press, self.emu.release
             # (the journal can go while the game runs: the owner deleted the recording, op `forget`)
@@ -230,7 +230,15 @@ class Game(PeekMixin, StatesMixin, TextMixin, BattleMixin, MapMixin, FlyMixin):
         return out
 
     def publish(self):
-        rgb = self.rgb()
+        if self.nds and self.emu.gl and self.emu.scale > 1:   # (its 3D graphics as large as the window shows them)
+            up = self.emu.gl.read_into(self.shm, FRAME_HEADER.size)
+            if up is not None:
+                w, h = self.emu.gl.size
+                self.shm.seek(0)
+                # (the height's high bit: the rows go from the bottom up)
+                self.shm.write(FRAME_HEADER.pack(self.frames // PUBLISH_EVERY, self.frames, w, h | (0x8000 if up else 0)))
+                return
+        rgb = self.emu.picture() if self.nds else self.rgb()
         self.shm.seek(FRAME_HEADER.size)
         self.shm.write(rgb.tobytes())
         self.shm.seek(0)
@@ -547,6 +555,12 @@ class Game(PeekMixin, StatesMixin, TextMixin, BattleMixin, MapMixin, FlyMixin):
                 self.emu.untouch()
         return {"ok": True, "lock": self.pad_lock}
 
+    @DASH.op("hd", args=CMD)
+    def _d_hd(self, cmd):
+        """{"scale": n}: a DS's 3D graphics drawn at n times the console's size, for the window only (the agent's
+        pictures stay at the console's); the answer says what is drawn (1 on the other consoles)."""
+        return {"hd": self.emu.set_scale(cmd.get("scale", 1)) if self.nds else 1}
+
     @DASH.op("abort")
     def dash_abort(self):  # an immediate order from the owner: the running command stops now
         if self.busy:
@@ -724,7 +738,7 @@ def serve():
     srv.listen(16)  # agent commands + dashboard polling can queue up behind a long command
     port_file.write_text(str(port), encoding="ascii")
     srv.setblocking(False)
-    game = Game(name, headless=headless, replay=replay)
+    game = Game(name, headless=headless, replay=replay, gl=True)
     game.srv = srv
     # --owner PID (the dashboard): when it is gone, save and stop, so closing the dashboard closes
     # everything. A server started by a plain ./g has no owner until a dashboard's peek adopts it.
