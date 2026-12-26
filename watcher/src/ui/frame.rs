@@ -54,6 +54,51 @@ struct PartyPicks {
 fn mid_width(total: Rect, big: bool) -> f32 {
     if big { (total.width() * 0.42).clamp(300.0, 1700.0) } else { (total.width() * 0.24).clamp(300.0, 760.0) }
 }
+/// Where the game's picture (w x h console pixels) goes in a box `avail_w` x `avail_h` points: its parts, each
+/// (its place in points, from the top centre of what is drawn; its part of the picture, in uv), and their size.
+/// Whole multiples of the console's pixels (sharp). A DS's picture is its two screens, the top one above: two parts,
+/// side by side when they are as big that way (in a wide box: no black bars beside them, and the height under them
+/// left to the boxes below), one above the other otherwise.
+#[derive(Clone)]
+pub(crate) struct ScreenFit {
+    pub parts: Vec<(Rect, Rect)>,
+    pub size: egui::Vec2,
+}
+
+pub(crate) fn screen_fit(w: f32, h: f32, avail_w: f32, avail_h: f32, ppp: f32) -> ScreenFit {
+    let k_of = |cw: f32, ch: f32| ((avail_w * ppp / cw).min(avail_h * ppp / ch)).floor().max(1.0);
+    let uv = |y0: f32, y1: f32| Rect::from_min_max(pos2(0.0, y0), pos2(1.0, y1));
+    let k = k_of(w, h);
+    if w != 256.0 || h != 384.0 {
+        let size = vec2(w * k / ppp, h * k / ppp);
+        return ScreenFit { parts: vec![(Rect::from_min_size(pos2(-size.x / 2.0, 0.0), size), uv(0.0, 1.0))], size };
+    }
+    // (side by side: 6 console pixels between the screens)
+    let gap = 6.0;
+    let side = k_of(2.0 * w + gap, h / 2.0);
+    let one = |k: f32| vec2(w * k / ppp, h / 2.0 * k / ppp);
+    if side >= k {
+        let (s, g) = (one(side), gap * side / ppp);
+        let size = vec2(2.0 * s.x + g, s.y);
+        let left = -size.x / 2.0;
+        let parts = vec![(Rect::from_min_size(pos2(left, 0.0), s), uv(0.0, 0.5)), (Rect::from_min_size(pos2(left + s.x + g, 0.0), s), uv(0.5, 1.0))];
+        return ScreenFit { parts, size };
+    }
+    let s = one(k);
+    let parts = vec![(Rect::from_min_size(pos2(-s.x / 2.0, 0.0), s), uv(0.0, 0.5)), (Rect::from_min_size(pos2(-s.x / 2.0, s.y), s), uv(0.5, 1.0))];
+    ScreenFit { parts, size: vec2(s.x, 2.0 * s.y) }
+}
+
+/// Between two fits of the same picture (the column sliding from one size to the other): each part from its place in
+/// `a` to its place in `b`.
+pub(crate) fn lerp_fit(a: &ScreenFit, b: &ScreenFit, t: f32) -> ScreenFit {
+    if a.parts.len() != b.parts.len() {
+        return if t < 0.5 { a.clone() } else { b.clone() };
+    }
+    let lerp_rect = |p: Rect, q: Rect| Rect::from_min_max(p.min.lerp(q.min, t), p.max.lerp(q.max, t));
+    ScreenFit { parts: a.parts.iter().zip(&b.parts).map(|(p, q)| (lerp_rect(p.0, q.0), p.1)).collect(), size: a.size + (b.size - a.size) * t }
+}
+
 // the three columns close together: a few points between their boxes (each box has its own 2-point margin)
 fn side_frame(ctx: &egui::Context, left: i8, right: i8) -> egui::Frame {
     egui::Frame::side_top_panel(&ctx.style()).inner_margin(Margin { left, right, top: 2, bottom: 2 })
@@ -791,7 +836,7 @@ impl App {
         let Columns { big, grow, mid_w, .. } = *cols;
         // --- middle: screen, agent / usage, minimap ----------------------------------------------
         let mut stylus: Option<(i64, i64)> = None;
-        let mut screen_at: Option<Rect> = None;
+        let mut screen_at: Option<Vec<Rect>> = None;
         egui::SidePanel::right("mid")
             .exact_width(mid_w)
             .resizable(false)
@@ -901,7 +946,7 @@ impl App {
     }
 
     /// The game screen in its column, with the display filter drawn over it; a DS's bottom screen takes the mouse.
-    fn screen_view(&self, ui: &mut egui::Ui, ctx: &egui::Context, fd: &FrameData, cols: &Columns, screen_at: &mut Option<Rect>, stylus: &mut Option<(i64, i64)>) {
+    fn screen_view(&self, ui: &mut egui::Ui, ctx: &egui::Context, fd: &FrameData, cols: &Columns, screen_at: &mut Option<Vec<Rect>>, stylus: &mut Option<(i64, i64)>) {
         let FrameData { game, st_json, .. } = fd;
         let replaying = fd.replaying;
         let Columns { total, big, grow, mid_w, .. } = *cols;
@@ -910,27 +955,26 @@ impl App {
         let ppp = ctx.pixels_per_point();
         let (w, h) = self.screen.as_ref().map(|t| (t.size()[0] as f32, t.size()[1] as f32)).unwrap_or((240.0, 160.0));
         // whole multiples of the console's pixels: sharp (while the column slides from one size to the
-        // other, the scale goes smoothly from one whole multiple to the other)
+        // other, each part goes smoothly from its place at one size to its place at the other)
         let margin = mid_w - avail;
-        let k_of = |big: bool| {
-            let hmax = total.height() * if big { 0.62 } else { 0.42 };
-            (((mid_w_of(big) - margin) * ppp / w).min(hmax * ppp / h)).floor().max(1.0)
-        };
-        let k = if grow <= 0.0 || grow >= 1.0 { k_of(big) } else { egui::lerp(k_of(false)..=k_of(true), grow) };
-        let size = vec2(w * k / ppp, h * k / ppp);
-        let (rect, _) = ui.allocate_exact_size(vec2(avail, size.y), Sense::hover());
-        let r = Rect::from_center_size(rect.center(), size);
-        *screen_at = Some(r);
-        ui.painter().rect_filled(r, 0.0, Color32::BLACK);
-        if plain() {
-            ui.painter().rect_filled(r, 0.0, hex(0x161b22));
-            ui.painter().text(r.center(), Align2::CENTER_CENTER, tr("écran du jeu", "game screen"), FontId::new(15.0, FontFamily::Proportional), col::DIM);
-        } else if let Some(t) = &self.screen {
-            ui.painter().image(t.id(), r, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
+        let fit_of = |big: bool| screen_fit(w, h, mid_w_of(big) - margin, total.height() * if big { 0.62 } else { 0.42 }, ppp);
+        let fit = if grow <= 0.0 || grow >= 1.0 { fit_of(big) } else { lerp_fit(&fit_of(false), &fit_of(true), grow) };
+        let (rect, _) = ui.allocate_exact_size(vec2(avail, fit.size.y), Sense::hover());
+        let at = vec2(rect.center().x, rect.top());
+        let parts: Vec<(Rect, Rect)> = fit.parts.iter().map(|(p, uv)| (p.translate(at), *uv)).collect();
+        *screen_at = Some(parts.iter().map(|p| p.0).collect());
+        for (r, uv) in &parts {
+            ui.painter().rect_filled(*r, 0.0, Color32::BLACK);
+            if plain() {
+                ui.painter().rect_filled(*r, 0.0, hex(0x161b22));
+                ui.painter().text(r.center(), Align2::CENTER_CENTER, tr("écran du jeu", "game screen"), FontId::new(15.0, FontFamily::Proportional), col::DIM);
+            } else if let Some(t) = &self.screen {
+                ui.painter().image(t.id(), *r, *uv, Color32::WHITE);
+            }
         }
         // a DS: the bottom screen takes the mouse as its stylus (button held = stylus down, wherever it goes)
-        if game["stylus"].as_bool().unwrap_or(false) && h > w && !replaying {
-            let bottom = Rect::from_min_max(pos2(r.left(), r.center().y), r.max);
+        if game["stylus"].as_bool().unwrap_or(false) && parts.len() == 2 && !replaying {
+            let bottom = parts[1].0;
             let resp = ui
                 .interact(bottom, egui::Id::new("ds-stylus"), Sense::click_and_drag())
                 .on_hover_cursor(egui::CursorIcon::Crosshair)
@@ -948,22 +992,27 @@ impl App {
         }
         // display filters drawn over the picture: the LCD's grid, a television's lines
         let look = st_json["look"].as_str().unwrap_or("net");
-        let cell = k / ppp; // one console pixel, in points
-        if look.ends_with("grille") && k >= 3.0 {
-            let line = Stroke::new((cell * 0.16).max(1.0 / ppp), Color32::from_black_alpha(105));
-            for i in 1..w as usize {
-                let x = r.left() + i as f32 * cell;
-                ui.painter().line_segment([pos2(x, r.top()), pos2(x, r.bottom())], line);
-            }
-            for i in 1..h as usize {
-                let y = r.top() + i as f32 * cell;
-                ui.painter().line_segment([pos2(r.left(), y), pos2(r.right(), y)], line);
-            }
-        } else if look == "lignes" && k >= 2.0 {
-            let dark = (cell / 3.0).max(1.0 / ppp);
-            for i in 0..h as usize {
-                let y = r.top() + (i + 1) as f32 * cell - dark;
-                ui.painter().rect_filled(Rect::from_min_size(pos2(r.left(), y), vec2(r.width(), dark)), 0.0, Color32::from_black_alpha(115));
+        for (r, uv) in &parts {
+            // (the part's console pixels; one of them, in points)
+            let (pw, ph) = ((uv.width() * w).round() as usize, (uv.height() * h).round() as usize);
+            let cell = r.width() / pw.max(1) as f32;
+            let k = cell * ppp;
+            if look.ends_with("grille") && k >= 3.0 {
+                let line = Stroke::new((cell * 0.16).max(1.0 / ppp), Color32::from_black_alpha(105));
+                for i in 1..pw {
+                    let x = r.left() + i as f32 * cell;
+                    ui.painter().line_segment([pos2(x, r.top()), pos2(x, r.bottom())], line);
+                }
+                for i in 1..ph {
+                    let y = r.top() + i as f32 * cell;
+                    ui.painter().line_segment([pos2(r.left(), y), pos2(r.right(), y)], line);
+                }
+            } else if look == "lignes" && k >= 2.0 {
+                let dark = (cell / 3.0).max(1.0 / ppp);
+                for i in 0..ph {
+                    let y = r.top() + (i + 1) as f32 * cell - dark;
+                    ui.painter().rect_filled(Rect::from_min_size(pos2(r.left(), y), vec2(r.width(), dark)), 0.0, Color32::from_black_alpha(115));
+                }
             }
         }
     }
@@ -1128,15 +1177,19 @@ impl App {
                 p.rect_filled(r, 0.0, Color32::BLACK.gamma_multiply(alone));
                 let ppp = ctx.pixels_per_point();
                 let (w, h) = self.screen.as_ref().map(|t| (t.size()[0] as f32, t.size()[1] as f32)).unwrap_or((240.0, 160.0));
-                let k = ((r.width() * ppp / w).min((r.height() - 22.0) * ppp / h)).floor().max(1.0);
-                let full = Rect::from_center_size(r.center() - vec2(0.0, 9.0), vec2(w * k / ppp, h * k / ppp));
-                let from = self.screen_at.unwrap_or(full);
-                let img = if alone >= 1.0 { full } else { Rect::from_min_max(from.min.lerp(full.min, alone), from.max.lerp(full.max, alone)) };
-                if plain() {
-                    p.rect_filled(img, 0.0, hex(0x161b22));
-                    p.text(img.center(), Align2::CENTER_CENTER, tr("écran du jeu", "game screen"), FontId::new(15.0, FontFamily::Proportional), col::DIM);
-                } else if let Some(t) = &self.screen {
-                    p.image(t.id(), img, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
+                // (a DS's two screens side by side when they are as big that way: see screen_fit)
+                let fit = screen_fit(w, h, r.width(), r.height() - 22.0, ppp);
+                let at = vec2(r.center().x, r.center().y - 9.0 - fit.size.y / 2.0);
+                let full: Vec<(Rect, Rect)> = fit.parts.iter().map(|(q, uv)| (q.translate(at), *uv)).collect();
+                let from = self.screen_at.clone().filter(|f| f.len() == full.len()).unwrap_or_else(|| full.iter().map(|q| q.0).collect());
+                for ((to, uv), from) in full.iter().zip(from) {
+                    let img = if alone >= 1.0 { *to } else { Rect::from_min_max(from.min.lerp(to.min, alone), from.max.lerp(to.max, alone)) };
+                    if plain() {
+                        p.rect_filled(img, 0.0, hex(0x161b22));
+                        p.text(img.center(), Align2::CENTER_CENTER, tr("écran du jeu", "game screen"), FontId::new(15.0, FontFamily::Proportional), col::DIM);
+                    } else if let Some(t) = &self.screen {
+                        p.image(t.id(), img, *uv, Color32::WHITE);
+                    }
                 }
                 let back = tr("Échap ou Maj+F11 : revenir à la fenêtre complète", "Esc or Shift+F11: back to the whole window");
                 p.text(pos2(r.center().x, r.bottom() - 4.0), Align2::CENTER_BOTTOM, back, mono(12.0), col::DIM.gamma_multiply(alone));

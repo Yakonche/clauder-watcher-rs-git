@@ -105,10 +105,16 @@ def _content(game, b):
             "grid": 6 if b["capacity"] % 6 == 0 else 5, "boxes": boxes}
 
 
+def species_names(m):
+    """{"F", "E"(, "J")}: a stored Pokémon's species in each language."""
+    dex = m.get("dex") or 0
+    return (_species_names().get(dex) if dex <= 386 else None) or lang.names("species", m.get("species", ""))
+
+
 def _mon_row(game, m, jp):
     """_content, one Pokémon of a box: the reader's row with its icon, its names and its item's."""
     dex = m.get("dex") or 0
-    nm = (_species_names().get(dex) if dex <= 386 else None) or lang.names("species", m.get("species", ""))
+    nm = species_names(m)
     row = dict(m, name_fr=nm.get("F") or m.get("species"), name_en=nm.get("E") or m.get("species"),
                icon=icons.path(game.name, dex, m.get("shiny")) if dex else None)
     if jp:

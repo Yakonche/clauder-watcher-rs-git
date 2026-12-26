@@ -60,9 +60,10 @@ PARTY = {gen: Layout(f"Party ({'pokeplatinum' if gen == 4 else 'Gen 5'})", 8 + 6
 PERSONAL = {
     4: Layout("SpeciesData (pokeplatinum)", 44,
               ("base_stats", 0, "u8", 6), ("types", 6, "u8", 2), ("catch_rate", 8), ("base_exp", 9),
+              ("ev_yield", 10, "u16"),   # 2 bits a stat, in the EVs' order (Gen 5 the same)
               ("growth_rate", 19), ("abilities", 22, "u8", 2)),
     5: Layout("a species' base stats (Gen 5)", 76,
-              ("base_stats", 0, "u8", 6), ("types", 6, "u8", 2), ("catch_rate", 8), ("growth_rate", 21),
+              ("base_stats", 0, "u8", 6), ("types", 6, "u8", 2), ("catch_rate", 8), ("ev_yield", 10, "u16"), ("growth_rate", 21),
               ("abilities", 24, "u8", 3), ("height", 0x24, "u16"), ("weight", 0x26, "u16")),
 }
 
@@ -134,6 +135,11 @@ MAP_TYPE_MASK = {"pt": 0x7F, "dp": 0x7F, "hgss": 0x0F}
 TRAINER_INFO = Layout("TrainerInfo (pokeplatinum)", 0x20,
                       ("name", 0x00, "u16", 8), ("id", 0x10, "u32"),   # id: TID | SID << 16
                       ("money", 0x14, "u32"), ("gender", 0x18), ("region_code", 0x19), ("badges", 0x1A))
+# the play time (pokeplatinum PlayTime): Gen 4 at TrainerInfo + 0x22 in the general block (Platinum 0x8A, D/P and
+# HG/SS 0x86, PKHeX; Platinum seen ticking), Gen 5 in the heap block tagged "playtime.c" (its data at the tag + 0x18,
+# White seen ticking; B2/W2 assumed the same)
+PLAY_TIME = Layout("PlayTime (pokeplatinum)", 4, ("hours", 0x00, "u16"), ("minutes", 0x02), ("seconds", 0x03))
+PLAY_TIME4_AT = 0x22
 # the bag's pockets (name, slots of u16 item + u16 quantity), in the save's order (HG/SS: 101 TMs / HMs, 24 Balls)
 POCKETS4 = {"dpt": (("Objets", 165), ("Objets rares", 50), ("CT / CS", 100), ("Courrier", 12), ("Médicaments", 40),
                     ("Baies", 64), ("Balls", 15), ("Objets de combat", 30)),

@@ -1736,6 +1736,22 @@ mod tests {
     }
 
     #[test]
+    fn a_ds_answer_quotes_what_was_read() {
+        let text = "Route 203 (0:52) x=1 y=2 facing up | $600 badges=1 dex=5 battle=0\n\
+                    >> 3 appui(s) sur A, le dialogue est fini\n  OUISTICRAM (Feu) L9 28/28 | Griffe 35/35\n\
+                    screen:\n  |Salut ! Je m'appelle Ren-|\n  |né. Tu viens de Littorella ?|\ngrid (@=me N=npc #=block):\n  ..@..";
+        let shown: String = short_result(text, "fr").iter().map(|s| s.text.as_str()).collect();
+        assert!(shown.contains(">> 3 appui(s) sur A, le dialogue est fini | lu : Salut ! Je m'appelle Renné. Tu viens de Littorella ?"), "{shown}");
+        // (a Game Boy box, drawn: not a quote; a message that quotes already: not twice)
+        let gb = ">> pressed A 5 times | lu : Bonjour\nscreen:\n  |┌────┐|\n  |│Bonjour│|";
+        let shown: String = short_result(gb, "fr").iter().map(|s| s.text.as_str()).collect();
+        assert_eq!(shown.matches("lu :").count(), 1, "{shown}");
+        let gb = ">> walked 3\nscreen:\n  |┌────┐|\n  |│Bonjour│|";
+        let shown: String = short_result(gb, "fr").iter().map(|s| s.text.as_str()).collect();
+        assert!(!shown.contains("lu :"), "{shown}");
+    }
+
+    #[test]
     fn auto_stops_after_the_limit_of_steps_that_played_nothing() {
         let mut n = 0;
         for i in 1..=AUTO_FAIL_LIMIT {
@@ -1854,7 +1870,8 @@ fn short_result(text: &str, lang: &str) -> Vec<Span> {
     let mut enemies: Vec<&str> = Vec::new();
     let raw: Vec<&str> = text.lines().collect();
     let lines: Vec<String> = (0..raw.len()).map(|i| map_summary(&raw, i, lang).unwrap_or_else(|| raw[i].trim().to_string())).collect();
-    for s in lines.iter().map(String::as_str) {
+    let said = screen_said(&lines);
+    for (i, s) in lines.iter().map(String::as_str).enumerate() {
         if s.is_empty() || s.starts_with("screen:") || s.starts_with("grid") || s.starts_with('|') || grid.is_match(s) {
             continue;
         }
@@ -1880,10 +1897,40 @@ fn short_result(text: &str, lang: &str) -> Vec<Span> {
         if n > 0 {
             out.push(span("\n", c));
         }
-        out.push(span(s, c));
+        match &said {
+            Some((at, lu)) if *at == i => out.push(span(&format!("{s} | lu : {lu}"), c)),
+            _ => out.push(span(s, c)),
+        }
         n += 1;
     }
     out
+}
+
+/// The dialogue a DS game's answer read (its `screen:` block: the texts the game wrote during the command, read in
+/// memory), as one line for the feed's "lu :" (Gen 1-3 put it in the message themselves; the DS answers keep it in
+/// that block only, the agent reads it once): (the index of the ">>" line it goes with, the text). None for a Game
+/// Boy box (its frame drawn: ┌ │ └), or when that message already quotes what was read.
+fn screen_said(lines: &[String]) -> Option<(usize, String)> {
+    let at = lines.iter().position(|s| s == "screen:")?;
+    let msg = lines[..at].iter().rposition(|s| s.starts_with(">>"))?;
+    if lines[msg].contains("| lu :") {
+        return None;
+    }
+    let block: Vec<&str> = lines[at + 1..].iter().map(String::as_str).take_while(|s| s.starts_with('|')).map(|s| s.trim_matches('|').trim()).collect();
+    if block.is_empty() || block.iter().any(|s| s.contains(['┌', '│', '└', '─'])) {
+        return None;
+    }
+    let mut out = String::new();
+    for s in block.iter().filter(|s| s.chars().filter(|c| c.is_alphanumeric()).count() >= 2) {
+        // (a word cut by a hyphen at a line's end joined back, as the engine's quote_lines does)
+        if out.ends_with('-') && out[..out.len() - 1].chars().last().is_some_and(char::is_alphabetic) {
+            out.pop();
+        } else if !out.is_empty() {
+            out.push(' ');
+        }
+        out.push_str(s);
+    }
+    (!out.is_empty()).then_some((msg, out))
 }
 
 /// A map answer (`./g map`): its message starts with the column numbers, the tens' line (">>     0         1  ...")

@@ -18,7 +18,7 @@ import server  # noqa: E402
 # the ops of the chains the registries replaced (server.Game.handle / dash_op, play4.run, ram_pmd.run)
 OLD_GAME = {"touch", "drag", "stroke", "press", "walk", "fight", "run", "catch", "fly", "blend", "voltorbe", "concours",
             "fouille", "box", "dex", "event", "poffin", "goto", "map", "text", "tick", "save", "load", "state",
-            "use", "type"}
+            "use", "type", "fiche"}   # ("fiche": added since, 2026-12)
 OLD_DASH = {"peek", "palette", "sound", "pad", "note", "replay", "stylus", "abort", "speed", "forget"}
 OLD_PLAY4 = {"walk", "goto", "map", "text", "fight", "run", "catch"}
 OLD_PMD = {"walk", "goto", "map", "text", "fight", "use", "type"}

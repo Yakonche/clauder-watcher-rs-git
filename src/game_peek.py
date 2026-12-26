@@ -77,10 +77,14 @@ class PeekMixin:
 
     def peek_balls(self, out):
         """`peek`'s `balls` (the window's BALLS block: balls.window rows), only in a wild battle where `state` has the
-        block. Cached while the battle stands still (the foes' HP / status, the turn, the bag's balls, the menu:
+        block, once a catch was tried in it (`catching`: the agent's `catch`, or a command naming a ball; the table
+        under the opponent's moves during the fight was noise). Cached while the battle stands still (the foes' HP / status, the turn, the bag's balls, the menu:
         computing it reads the bag, the ROM's tables and the battle's structures)."""
         foes = out.get("enemies") or ([out["enemy"]] if out.get("enemy") else [])
         if out.get("battle") != 1 or not foes:
+            self._peek_balls, self.catching = None, False
+            return
+        if not getattr(self, "catching", False):
             self._peek_balls = None
             return
         try:

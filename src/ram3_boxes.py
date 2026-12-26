@@ -73,11 +73,12 @@ class BoxesMixin:
                "exp": exp, "exp_level": exp_for(level, rate), "exp_next": exp_for(level + 1, rate) if level < 100 else 0,
                "ability": self.local(self.abilities.get(ability.lower(), {"name": ability})) if ability else "",
                "nature": self.local(self.natures[personality % 25]),
-               "nature_effect": NATURE_EFFECT.get(personality % 25, "")}
+               "nature_effect": NATURE_EFFECT.get(personality % 25, ""),
+               "ivs": [iv >> 5 * i & 31 for i in range(6)], "evs": list(e["evs"])}
         bs = sp.get("base_stats") or {}
         keys = ("hp", "attack", "defence", "speed", "special_attack", "special_defence")
         if all(k in bs for k in keys):
-            hp, stats = boxmon.stats3([bs[k] for k in keys], [iv >> 5 * i & 31 for i in range(6)], e["evs"], level,
+            hp, stats = boxmon.stats3([bs[k] for k in keys], out["ivs"], out["evs"], level,
                                       personality % 25, shedinja=sp.get("national_dex_number") == 292)
             out.update(hp=hp, max_hp=hp, stats=stats)
         return out

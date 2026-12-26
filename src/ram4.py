@@ -34,7 +34,7 @@ from ds_map import (  # noqa: F401
 from ds_dex import (  # noqa: F401
     _dex, dex_category, DEX_CHECK, dex_entries, DEX_FILES, dex_imperial, dex_pages, DEX_SHOW)
 from ds_layouts import (FIELD_SYSTEM, MAP_HEADER, MAP_OBJECT, MAP_OBJECT_MANAGER, PARTY, POKEDEX4, SAVE4,
-                        SAVE_DATA_BODIES, TRAINER_INFO)
+                        PLAY_TIME, PLAY_TIME4_AT, SAVE_DATA_BODIES, TRAINER_INFO)
 from ram4_field import Gen4Field
 from ram4_menus import Gen4Menus
 from ram4_battle import Gen4Battle
@@ -168,6 +168,9 @@ class Gen4Reader(Gen4Field, Gen4Menus, Gen4Battle, Gen4Storage, MainSeriesDS):
                 info = TRAINER_INFO.read(mem, t)
                 st["player"] = name
                 st["money"] = info["money"]
+                pt = PLAY_TIME.read(mem, t + PLAY_TIME4_AT)
+                if pt["minutes"] < 60 and pt["seconds"] < 60 and pt["hours"] <= 999:
+                    st["playtime"] = [pt["hours"], pt["minutes"], pt["seconds"]]
                 st["badges"] = [n for k, n in enumerate(self.badge_names) if info["badges"] >> k & 1]
         try:
             st["bag"] = [it for _, items in self.pockets(moves=True) for it in items]
@@ -187,7 +190,10 @@ class Gen4Reader(Gen4Field, Gen4Menus, Gen4Battle, Gen4Storage, MainSeriesDS):
         else:
             st["map"] = f"{self.console} : hors carte (combat, menu ou intro), le reste à l'image"
         foes = self.enemies(st["party"])
-        if foes:
+        if foes:   # (the team's Pokémon on the field: the window puts their cards in the battle box, under the VS)
+            front = {k for k in getattr(self, "fighters", {}).values() if k is not None}
+            for k, m in enumerate(st["party"]):
+                m["active"] = k in front
             st["battle"] = self.in_battle() or 1
             st["enemies"] = foes
             st["enemy"] = next((f for f in foes if f["hp"]), foes[0])   # (a double battle: the first one still up)
@@ -201,6 +207,8 @@ class Gen4Reader(Gen4Field, Gen4Menus, Gen4Battle, Gen4Storage, MainSeriesDS):
                           "combat de dresseur en cours (./g fight 1..4, ou le stylet ; ni fuite ni capture)")
             if getattr(self, "double", False):
                 st["menu"] += self.double_note(st["party"])
+            import balls
+            st["menu"] += balls.last_note(self)   # (the bag's last-used bar: one touch instead of the pocket)
             try:
                 forget = self.forget_screen(self.emu.frame(), st["party"])
             except Exception:  # noqa: BLE001  (memory being rewritten: next look)

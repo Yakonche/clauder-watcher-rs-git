@@ -25,8 +25,10 @@ import audio
 import blender
 import boxes
 import emu
+import fiche
 import games
 import icons
+import ds_photo
 import journal
 from replay import Replay
 import ram
@@ -90,6 +92,18 @@ def stroke_points(points):
     if len(pts) < 2 or any(len(p) != 2 for p in pts):
         raise ValueError('stroke: at least two points "x,y x,y"')
     return pts
+
+
+def map_panel(frame):
+    """The touch screen under Diamond / Pearl / Platinum's region map: two thirds of plain pale blue and the orange
+    magnifier in the middle, nothing else (the same picture each time; zoomed in, the panel is another one)."""
+    if frame.shape[0] < 384:
+        return False
+    low = frame[192:384].astype(np.int16)
+
+    def share(part, colour):
+        return float((np.abs(part - np.array(colour, np.int16)).max(2) < 12).mean())
+    return 0.6 < share(low, (219, 235, 235)) < 0.72 and share(low[64:128, 96:160], (235, 170, 73)) > 0.15
 
 
 class Game(PeekMixin, StatesMixin, TextMixin, BattleMixin, MapMixin, FlyMixin):
@@ -238,6 +252,8 @@ class Game(PeekMixin, StatesMixin, TextMixin, BattleMixin, MapMixin, FlyMixin):
         alive = self.emu.tick(1)
         self.sound.push(self.emu.audio())
         self.frames += 1
+        if self.nds and "_photos" in self.r.__dict__:   # (the DS minimap's photos: the camera followed frame by frame)
+            ds_photo.track(self.r)
         if self.journal:
             self.journal.frame += 1
             if self.nds and self.journal.frame % journal.RELOAD_EVERY == 0:
@@ -384,21 +400,24 @@ class Game(PeekMixin, StatesMixin, TextMixin, BattleMixin, MapMixin, FlyMixin):
                 else:
                     self.press(tok)
 
-    def picture(self):
+    def picture(self, top=False):
         """The screen as the agent gets it: 480 px wide (whole pixels: x2 GBA, x3 Game Boy), sharp, in the game's own
         colours (no display filter: grids and smoothing only blur what it reads), as lossless WebP bytes (a third of the PNG's size; a lossy one is ten times bigger and blurs the
-        pixel art's edges)."""
+        pixel art's edges). top: a DS's top screen alone (512x384)."""
         rgb = self.rgb("gbc")  # whatever palette the viewer chose: sprites in their own colours stand out
+        if top:
+            rgb = rgb[:192]
         k = 2 if self.nds or self.blind else 480 // rgb.shape[1]  # (a DS: 512x768, the top screen then the touch screen)
         img = Image.fromarray(rgb).resize((rgb.shape[1] * k, rgb.shape[0] * k), Image.NEAREST)
         buf = io.BytesIO()
         img.save(buf, "WEBP", lossless=True, quality=80, method=4)
         return buf.getvalue()
 
-    def shot(self):
+    def shot(self, top=False):
         """Screenshot for the agent: agent/<game>/shots/screenshot-YYYYMMDD-HHMMSS.webp (the agent may only Read
-        inside its own folder; the last SHOTS_KEPT are kept). The recording only notes its name and frame."""
-        data = self.picture()
+        inside its own folder; the last SHOTS_KEPT are kept). The recording only notes its name and frame. top: a DS's
+        top screen alone (`top_only`)."""
+        data = self.picture(top)
         self.last_shot = data
         name = time.strftime("screenshot-%Y%m%d-%H%M%S.webp")
         folder = ROOT / "agent" / self.name / "shots"
@@ -415,6 +434,25 @@ class Game(PeekMixin, StatesMixin, TextMixin, BattleMixin, MapMixin, FlyMixin):
         if self.journal:
             self.journal.event("P", name)
         return f"shots/{name}"
+
+    def top_only(self, st):
+        """A DS game read in memory, on the map, the player free (no menu, battle, text box, C-Gear message): the touch
+        screen then shows the Pokétch / Pokégear / C-Gear, nothing the agent plays with; its picture is the top screen
+        alone, half the size (half the tokens of each look at it). So does Gen 4's region map (Fly, the Town Map): the
+        cursor moves with the pad on the top screen, the touch screen only has a magnifier (`map_panel`)."""
+        if self.ops is not play4 or st.get("battle"):
+            return False
+        r = self.r
+        try:
+            if r.gen == 4 and r.family != "hgss" and map_panel(self.emu.frame()):
+                return True
+            if st.get("menu"):
+                return False
+            if not r.on_map() or r.busy():
+                return False
+            return not (hasattr(r, "cgear_box") and r.cgear_box(self.emu.frame()))
+        except Exception:  # noqa: BLE001  (between two screens: both)
+            return False
 
     # the dashboard's ops (registry DASH): a handler returns its own answer, or None for the common one (the peek)
     def dash_op(self, cmd):
@@ -542,6 +580,8 @@ class Game(PeekMixin, StatesMixin, TextMixin, BattleMixin, MapMixin, FlyMixin):
         self.busy = True
         if self.journal:
             self.journal.event("C", json.dumps(cmd, ensure_ascii=False, separators=(",", ":")))
+        if op == "catch" or "ball" in json.dumps(cmd, ensure_ascii=False).lower():
+            self.catching = True   # (the window's balls table: from now until this wild battle ends, game_peek)
         try:
             msg = self.agent_op(op, cmd)
         except Interrupted as why:  # the owner took over: let go of the command's buttons, keep the controller's
@@ -560,10 +600,15 @@ class Game(PeekMixin, StatesMixin, TextMixin, BattleMixin, MapMixin, FlyMixin):
         out = self.r.read_state()
         self.mark_owned(out)
         self.mark_balls(out)
+        if self.gen >= 3 and self.ops is not ram_pmd:
+            fiche.mark_yields(self.r, out)
         games.hide_foes(out)  # the agent: only what the battle screen shows
         note = self.credits_note(out)   # (the League just beaten: the credits are not to be watched)
         out["msg"] = "\n".join(filter(None, (msg, note)))
-        out["screenshot"] = self.shot()
+        top = self.top_only(out)
+        out["screenshot"] = self.shot(top)
+        if top:
+            out["screenshot_part"] = "top"
         self.autosave_now()
         with open(LOG, "a", encoding="utf-8") as f:
             f.write(f"{time.strftime('%H:%M:%S')} [{self.name}] {json.dumps(cmd)} {msg}\n")
@@ -607,6 +652,9 @@ GAME.add("poffin", mini_game("poffin"), args=CMD)      # (Gen 4: the Poffin Hous
 GAME.add("box", lambda g, cmd: boxes.command(g, cmd), args=CMD)
 # (the Pokédex as text: seen but not caught, never seen; no scrolling of the game's list)
 GAME.add("dex", lambda g, arg: pokedex.text(g, arg), args=lambda c: (str(c.get("arg") or ""),))
+# (the team's sheets: IVs, EVs, nature, ability, moves' power)
+GAME.add("fiche", lambda g, cmd: fiche.command(g, cmd), args=CMD, only=lambda g: g.gen >= 3 and g.ops is not ram_pmd,
+         refusal="fiche: seulement dans les jeux Pokémon de 3e, 4e et 5e génération (pas Donjon Mystère)")
 # (Mystery Dungeon: an item of the bag; Sky: a name typed on the game's name keyboard)
 GAME.add("use", lambda g, cmd: g.ops.run(g, "use", cmd), args=CMD, only=lambda g: g.ops is ram_pmd,
          refusal="use: seulement dans Donjon Mystère ; ici, le SAC par le menu du jeu")

@@ -228,12 +228,93 @@ class Decode(unittest.TestCase):
                              "pp": [30, 40, 0, 0], "nick": "PIKA", "status": 0x88, "level": 5, "hp": 19, "max_hp": 20,
                              "gender": 1, "form": 0,
                              "stats": {"ATK": 11, "DEF": 9, "SPD": 14, "SPC": 10, "SPD_DEF": 10},
-                             "pokerus": None, "shiny": False})   # (block D all zero: never had Pokérus)
+                             "pokerus": None, "shiny": False,   # (block D all zero: never had Pokérus)
+                             "ivs": [31, 30, 29, 1, 2, 3], "evs": [1, 2, 3, 4, 5, 6], "ability": 9, "nature": pid % 25})
         box = ds_boxes.decode_box(raw[:136])
         self.assertEqual(box["ivs"], [31, 30, 29, 1, 2, 3])
         self.assertEqual((box["evs"], box["ability"], box["pp_ups"], box["nature"], box["egg"]),
                          ([1, 2, 3, 4, 5, 6], 9, [1, 0, 0, 0], pid % 25, False))
         self.assertIsNone(ds_common.decode(raw[:8] + bytes([raw[8] ^ 1]) + raw[9:]))   # (checksum)
+
+    def test_decrypted_in_place(self):
+        """While the game changes a Pokémon (a poisoned one's HP each step) it decrypts it in place, `flags` bit 1
+        the blocks, bit 0 the battle values: read as they are, not through the cipher again (N.185, a team cut short)."""
+        import ds_common
+        pid = 0x8C2B_D3A1
+        raw = encode(self.A, self.B, [0x12B], pid, self.V, 4)
+        want = ds_common.decode(raw)
+        words = np.frombuffer(raw, "<u2").tolist()
+        check = words[3]
+        blocks = ds_common.crypt(words[4:68], check)
+        values = ds_common.crypt(words[68:], pid)
+        for flags, mid, end in ((2, blocks, words[68:]), (1, words[4:68], values), (3, blocks, values)):
+            plain = np.array(words[:2] + [flags, check] + mid + end, "<u2").tobytes()
+            self.assertEqual(ds_common.decode(plain), want, flags)
+
+    def test_whole(self):
+        """Battle values read halfway through the game's encryption (no checksum on them) are told by their noise."""
+        from ds_common import whole
+        m = {"level": 26, "hp": 82, "max_hp": 82, "exp": 17576}
+        self.assertTrue(whole(m, 17576, 19683))
+        self.assertTrue(whole(m, 0, 0))   # (growth groups not known: the level and HP only)
+        self.assertFalse(whole({**m, "level": 185}, 0, 0))
+        self.assertFalse(whole({**m, "hp": 13494, "max_hp": 64391}, 17576, 19683))
+        self.assertFalse(whole({**m, "exp": 30000}, 17576, 19683))
+        self.assertTrue(whole({**m, "level": 100, "exp": 2_000_000}, 1_000_000, 0))
+
+    def test_play_time_gen5(self):
+        """Gen 5's play time: the heap block tagged "playtime.c" ("DU" 0x14 before the tag), its data at the tag + 0x18."""
+        import ram5
+        mem = np.zeros(0x1000, np.uint8)
+        mem[0x300:0x30B] = np.frombuffer(b"playtime.c\0", np.uint8)   # (a tag without its heap mark: not that one)
+        at = 0x800
+        mem[at - 0x14:at - 0x12] = np.frombuffer(b"DU", np.uint8)
+        mem[at:at + 11] = np.frombuffer(b"playtime.c\0", np.uint8)
+        mem[at + 0x18:at + 0x1C] = [1, 0, 24, 39]
+        r = ram5.Gen5Reader.__new__(ram5.Gen5Reader)
+        self.assertEqual(r.play_time(mem), [1, 24, 39])
+        self.assertEqual(r.play_at, at)
+        mem[at + 0x1B] = 75   # (not a time: none)
+        self.assertIsNone(r.play_time(mem))
+
+    def test_front_fighters_double(self):
+        """Gen 5: the team's Pokémon on the field are the first ones of the battle's party, as many as the rule puts per
+        side (2 in a double), at places 0, 2 (Gen 4's table); one the team does not hold there is left out."""
+        import ram5
+        from ds_layouts import BATTLE_POKEMON5 as B
+        raw, party_at, pids = bytearray(0x4000), 0x1000, (0x11, 0x22, 0x33)
+        raw[party_at - 4] = len(pids)
+        for k, pid in enumerate(pids):
+            raw[party_at + ram5.MON * k:party_at + ram5.MON * k + 4] = pid.to_bytes(4, "little")
+        hs = [0x2000 + B.size * i for i in range(3)]
+        for h, bid in zip(hs, (2, 0, 1)):   # (the third sent first, then the first; the second on the bench)
+            raw[h + B.fields["battle_id"].offset] = bid
+        r = ram5.Gen5Reader.__new__(ram5.Gen5Reader)
+        r.party_at, r.front, r.held = party_at, lambda raw: hs, lambda at: True
+        r.mine_ids = {k: (pid, 10) for k, pid in enumerate(pids)}
+        r.rule = 1
+        self.assertEqual(r.front_fighters(bytes(raw)), {0: 2, 2: 0})
+        r.rule = 0
+        self.assertEqual(r.front_fighters(bytes(raw)), {0: 2})
+        r.partner_at = {0x3000}   # (a tag battle: one place of the double for me, the other for the partner)
+        r.rule = 1
+        self.assertEqual(r.front_fighters(bytes(raw)), {0: 2})
+        r.partner_at = set()
+        r.rule, r.mine_ids[0] = 1, (0x99, 10)
+        self.assertEqual(r.front_fighters(bytes(raw)), {0: 2})
+
+    def test_partner_is_no_foe(self):
+        """Gen 5: a structure with a partner's battle number (6..11) that is not of the team is kept apart, not listed
+        among the opponents; one with an opponent's number (12..) is."""
+        import ram5
+        r = ram5.Gen5Reader.__new__(ram5.Gen5Reader)
+        r.partner_at, r.foe_by_at, r.foe_at = set(), {}, []
+        r.foe_entry = lambda raw, h, ot, pid=None: {"h": h}
+        foes, raw = [], bytes(0x100)
+        r.fight_record(raw, {"pid": 5, "ot": 1}, (0x40, 1, 20, 20, 7), set(), {}, foes, set(), {})
+        self.assertEqual((foes, r.partner_at), ([], {0x40}))
+        r.fight_record(raw, {"pid": 6, "ot": 1}, (0x80, 1, 20, 20, 12), set(), {}, foes, set(), {})
+        self.assertEqual(foes, [{"h": 0x80}])
 
     def test_gen5(self):
         import ds_boxes

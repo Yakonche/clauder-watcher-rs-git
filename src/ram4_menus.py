@@ -1,5 +1,6 @@
 """Gen4Reader's texts and menus (ram4.py): the strings the game builds, the menus and shops, the save data
 (trainer, team, bag, the roaming legendaries) and the event legendaries."""
+import copy
 import time
 
 import numpy as np
@@ -8,8 +9,8 @@ import games
 import ram
 import rom4
 import shiny
-from ds_common import COUNT_AT, decode, MON, RAM0, RAM_LEN, text4
-from ds_boxes import exp_ends, GROWTH_AT, personal_files
+from ds_common import COUNT_AT, decode, MON, pid_of, RAM0, RAM_LEN, text4, whole
+from ds_boxes import exp_ends, GROWTH_AT, personal_files, traits
 from ds_layouts import PERSONAL, POCKETS4, ROAMER4, TRAINER_INFO
 
 
@@ -488,14 +489,24 @@ class Gen4Menus:
     def move_of(self, mid, pp):
         e = self.moves[mid] if 0 < mid < len(self.moves) else {}
         default = (e.get("localised_names") or {}).get("F" if self.french else "E") or e.get("name") or self.moves4.get(mid, f"move#{mid}")
+        if not e.get("type"):   # (a move of Gen 4: not in the Gen 3 table, its facts from the ROM's)
+            import damage_ds
+            got = damage_ds.move_basics(self.name, self.family)
+            if 0 < mid < len(got):
+                power, kind, acc, full = got[mid]
+                e = {"base_power": power, "type": kind, "accuracy": acc / 100, "pp": full}
         return {"name": self.name_of("moves", mid, default), "power": e.get("base_power", 0),
                 "type": str(e.get("type", "?")).upper(), "acc": round((e.get("accuracy") or 0) * 100),
                 "pp": pp, "max_pp": max(pp, e.get("pp", pp))}
 
     def party(self):
+        """The team; a Pokémon caught halfway through the game's encryption (ds_common.whole) is given as last read
+        whole (`kept`, by personality), not cut off with the ones after it."""
         mem = self.ram()
+        kept = getattr(self, "kept", {})
         ok = (self.party_at is not None and 1 <= int(mem[self.party_at + COUNT_AT]) <= 6
-              and decode(mem[self.party_at:self.party_at + MON].tobytes()))
+              and (decode(mem[self.party_at:self.party_at + MON].tobytes())
+                   or pid_of(mem[self.party_at:self.party_at + 4]) in kept))
         if not ok:
             self.party_at = None
             if time.time() - self.looked < 2:  # (the whole memory: not at every look)
@@ -504,20 +515,27 @@ class Gen4Menus:
             self.party_at = self.find_party(mem)
             if self.party_at is None:
                 return []
-        out = []
+        out, good = [], {}
         for k in range(min(int(mem[self.party_at + COUNT_AT]), 6)):
-            m = decode(mem[self.party_at + MON * k:self.party_at + MON * (k + 1)].tobytes())
-            if not m:
-                break
+            raw = mem[self.party_at + MON * k:self.party_at + MON * (k + 1)].tobytes()
+            m = decode(raw)
+            lo, hi = exp_ends(self.name, GROWTH_AT[4], m["species"], m["level"]) if m else (0, 0)
+            if not m or not whole(m, lo, hi):
+                last = kept.get(pid_of(raw))
+                if last is None:
+                    break
+                out.append(good.setdefault(pid_of(raw), {**copy.deepcopy(last), "slot": k}))
+                continue
             name, types = self.species_of(m["species"])
             moves = [self.move_of(mid, pp) for mid, pp in zip(m["moves"], m["pp"]) if mid]
-            lo, hi = exp_ends(self.name, GROWTH_AT[4], m["species"], m["level"])
             out.append({"uid": f"{m['pid']:08x}", "species": name, "nick": m["nick"] or name, "dex": m["species"],
                         "level": m["level"], "hp": m["hp"], "max_hp": m["max_hp"], "status": ram.status_text((m["status"] & 0x7F | m["status"] >> 4 & 8)),
                         "types": types, "exp": m["exp"], "exp_level": lo, "exp_next": hi, "stats": m["stats"], "moves": moves,
                         "gender": m["gender"], "item": self.name_of("items", m["item"], "") if m["item"] else "",
                         "slot": k, "move_ids": m["moves"], "pokerus": m["pokerus"], "shiny": m["shiny"],
-                        "form": m["form"]})
+                        "form": m["form"], **traits(self, m)})
+            good[m["pid"]] = copy.deepcopy(out[-1])
+        self.kept = good
         return out
 
     POCKETS = POCKETS4["dpt"]   # (HG/SS: POCKETS4["hgss"])

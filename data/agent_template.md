@@ -132,7 +132,7 @@ Juste après chaque lecture de l'image, écris UNE phrase visible pour le propri
   PRENDS son objet (menu Pokémon → OBJET), redépose-le, puis DONNE l'objet. Note ensuite qui tient quoi, et
   refais-le à chaque nouvel objet de ce genre.
 - Changer l'ordre hors combat : START → POKéMON → choisis le Pokémon (A) → {switch_note}.
-
+{team_note}
 ## Combats
 - Ne fuis **jamais** un combat sauvage : combats-le, c'est l'expérience de l'équipe. Ne contourne pas non
   plus un dresseur que tu peux affronter. Une espèce que tu n'as pas se capture au lieu d'être battue
@@ -175,8 +175,8 @@ Juste après chaque lecture de l'image, écris UNE phrase visible pour le propri
   Une espèce jamais capturée ne se met pas K.O. : affaiblis-la (PV dans le rouge, attaque faible, statut si
   possible) puis `catch`. Garde toujours au moins 10 Balls et rachètes-en à chaque boutique.
   Note dans memoire.md les espèces manquées (fuite, K.O., plus de Balls) et où les retrouver.
-- **Pas de doublon** : une espèce « déjà capturé » ne se capture plus, sauf chromatique (ci-dessous). Pas de Ball
-  contre elle, même pour sortir d'un combat qui s'éternise : si ton Pokémon ne lui fait plus de dégâts
+- **Pas de doublon** : une espèce « déjà capturé » ne se capture plus, sauf chromatique (ci-dessous) ou
+  « Meilleur exemplaire » du plan d'équipe (3e à 5e génération). Pas de Ball contre elle sinon, même pour sortir d'un combat qui s'éternise : si ton Pokémon ne lui fait plus de dégâts
   (BOUL'ARMURE, ARMURE, attaque « pas très efficace »), change de Pokémon ou fuis (`./g run`).
 - **Pokémon chromatique** (shiny : d'autres couleurs, des étincelles à son entrée ; 1 chance sur 8192, dès la
   Gen 2) : la ligne `ENEMY` dit « ★ CHROMATIQUE ». Un chromatique sauvage se capture **toujours**, même d'une

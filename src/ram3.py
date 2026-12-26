@@ -310,6 +310,7 @@ class Gen3Reader(WorldMixin, TextMixin, MenusMixin, BagMixin, RegionMapMixin, De
             "item": self.local(self.items[item]) if 0 < item < len(self.items) else "",
             "gender": gender3(sp, personality), "shiny": shiny.from_ids(ot_id, personality),
             "pokerus": pokerus.state(sub["M"]["pokerus"]),
+            "ivs": [sub["M"]["ivs"] >> 5 * i & 31 for i in range(6)], "evs": list(sub["E"]["evs"]),
             **forms.gen3_form(self.name, sp.get("national_dex_number") or 0, personality),
         }
 

@@ -629,7 +629,8 @@ def thing(key):
     return {"thing": key, "what": THINGS[key][0], "what_en": THINGS[key][1]}
 
 
-FOE_SEEN = ("species", "nick", "dex", "level", "hp", "max_hp", "status", "types", "owned", "shiny")
+FOE_SEEN = ("species", "nick", "dex", "level", "hp", "max_hp", "status", "types", "owned", "shiny",
+            "ev")   # (ev: what its species gives when beaten, the same for all: not a secret of this one)
 
 
 def hide_foes(st):

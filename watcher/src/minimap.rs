@@ -49,6 +49,8 @@ const CUT: Color32 = hex(0xc6ef3c);
 const HEADBUTT: Color32 = hex(0x3fc7b0);
 const OUTLINE: Color32 = hex(0x141418);
 const HOVER: Color32 = hex(0xffffff);
+/// the view's background, round a map smaller than it
+const AROUND: Color32 = hex(0x000000);
 
 fn shade(c: Color32, k: f32) -> Color32 {
     let f = |v: u8| ((v as f32 * k).clamp(0.0, 255.0)) as u8;
@@ -318,6 +320,8 @@ pub fn draw(
     let t = tile(rect, ppp, zoom);
     let (x0, y0, ox, oy, cols, lines) = view(rect, t, mw, mh, px, py, pan);
     let cell = |x: i64, y: i64| Rect::from_min_size(pos2(ox + (x - x0) as f32 * t, oy + (y - y0) as f32 * t), vec2(t, t));
+    // (round a map smaller than the view, centred in it: black, as the void round a room in the game)
+    p.rect_filled(rect, 0.0, AROUND);
     let band = (t / 3.0).max(2.0 / ppp);
     // (one more column and row than whole cells fit: the last ones cut by the painter's clip, no empty band)
     for y in y0..mh.min(y0 + lines + 1) {

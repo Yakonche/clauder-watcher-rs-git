@@ -208,11 +208,23 @@ def crypt(words, seed):
     return out
 
 
+def genes_of(pid, block, gen):
+    """The IVs, the EVs (both: HP, attack, defence, speed, special attack, special defence), the ability's number and the
+    nature's (Gen 4: the personality's; Gen 5: its own byte), from unshuffle's personality and blocks."""
+    a, b = block["A"], block["B"]
+    return {"ivs": [b["ivs"] >> 5 * i & 31 for i in range(6)], "evs": a["evs"], "ability": a["ability"],
+            "nature": b["nature"] % 25 if gen == 5 else pid % 25}
+
+
 def unshuffle(raw):
     """A stored Pokémon's first 136 bytes (BoxPokemon): (personality, {"A", "B", "C", "D": the fields of its
-    decrypted blocks, ds_layouts.BLOCK_A...}), None when the checksum does not hold. Gen 4 and 5 alike."""
+    decrypted blocks, ds_layouts.BLOCK_A...}), None when the checksum does not hold. Gen 4 and 5 alike. While the game
+    changes a Pokémon it decrypts it in place and says so in `flags` (pokeplatinum Pokemon_EnterDecryptionContext):
+    read twice through the cipher, a poisoned one walking showed N.185 or cut the team short."""
     pid, check = BOX_POKEMON.get(raw, "personality"), BOX_POKEMON.get(raw, "checksum")
-    words = crypt(np.frombuffer(BOX_POKEMON.get(raw, "data_blocks"), "<u2").tolist(), check)
+    words = np.frombuffer(BOX_POKEMON.get(raw, "data_blocks"), "<u2").tolist()
+    if not BOX_POKEMON.get(raw, "flags") & 2:   # (bit 1: the game is changing it, its blocks decrypted in place)
+        words = crypt(words, check)
     if sum(words) & 0xFFFF != check:
         return None
     plain = np.array(words, "<u2").tobytes()
@@ -234,7 +246,9 @@ def form_of(b):
 def party_values(raw, pid, gen):
     """A party Pokémon's battle values (ds_layouts.PARTY_POKEMON[gen]'s fields), decrypted with its personality."""
     lay = PARTY_POKEMON[gen]
-    words = crypt(np.frombuffer(raw[BOX_POKEMON.size:BOX_POKEMON.size + lay.size], "<u2").tolist(), pid)
+    words = np.frombuffer(raw[BOX_POKEMON.size:BOX_POKEMON.size + lay.size], "<u2").tolist()
+    if not BOX_POKEMON.get(raw, "flags") & 1:   # (bit 0: decrypted in place, e.g. a poisoned one's HP each step)
+        words = crypt(words, pid)
     return lay.read(np.array(words, "<u2").tobytes())
 
 
@@ -242,6 +256,21 @@ def stats_of(v):
     """party_values' stats under the team card's keys."""
     return {"ATK": v["attack"], "DEF": v["defense"], "SPD": v["speed"], "SPC": v["sp_attack"],
             "SPD_DEF": v["sp_defense"]}
+
+
+def whole(m, lo, hi):
+    """A team Pokémon read whole: its battle values (no checksum) agree with its stored ones. The field runs at 30 fps:
+    on every other frame the game may be halfway through encrypting again one it has just read (pokeplatinum
+    Pokemon_ExitDecryptionContext; the flags already cleared), half its words scrambled: the checksum then fails, or
+    holds while the level and HP are noise (N.185, 13494/64391). lo, hi: ds_boxes.exp_ends ((0, 0): not checked)."""
+    if not (1 <= m["level"] <= 100 and 0 < m["max_hp"] <= 999 and m["hp"] <= m["max_hp"]):
+        return False
+    return not hi and not lo or lo <= m["exp"] and (m["exp"] < hi or m["level"] == 100)
+
+
+def pid_of(raw):
+    """The personality: the first 4 bytes, never encrypted (a slot read mid-change is still known by it)."""
+    return int.from_bytes(bytes(raw[:4]), "little")
 
 
 def decode(raw):
@@ -257,4 +286,5 @@ def decode(raw):
     return {"pid": pid, "species": a["species"], "item": a["held_item"], "exp": a["exp"], "moves": b["moves"],
             "pp": b["pp"], "nick": text4(c["nickname"]), "status": v["status"], "level": v["level"], "hp": v["hp"],
             "max_hp": v["max_hp"], "gender": gender_of(b), "form": form_of(b), "stats": stats_of(v),
-            "pokerus": pokerus.state(block["D"]["pokerus"]), "shiny": shiny.from_ids(a["ot_id"], pid)}
+            "pokerus": pokerus.state(block["D"]["pokerus"]), "shiny": shiny.from_ids(a["ot_id"], pid),
+            **genes_of(pid, block, 4)}

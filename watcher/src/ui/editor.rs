@@ -3,12 +3,12 @@
 use super::*;
 
 /// Names the agent's instructions may use (filled in for each game by the engine, agent.py).
-const TEMPLATE_FIELDS: [&str; 13] = [
-    "title", "rom", "goal", "after_note", "grid_note", "goto_note", "map_note", "catch_note", "switch_note", "exp_note", "blocked_note", "buttons_note", "menu_note",
+const TEMPLATE_FIELDS: [&str; 15] = [
+    "title", "rom", "goal", "after_note", "grid_note", "goto_note", "map_note", "catch_note", "switch_note", "exp_note", "blocked_note", "buttons_note", "menu_note", "team_note", "fight_note",
 ];
 
 /// What each field becomes (tooltips of the editor's insert buttons): French, English.
-const FIELD_TIPS: [(&str, &str); 13] = [
+const FIELD_TIPS: [(&str, &str); 15] = [
     ("nom du jeu (« Pokémon Rouge »...)", "the game's name (\"Pokémon Red\"...)"),
     ("fichier ROM du jeu", "the game's ROM file"),
     ("objectif de la partie", "the game's goal"),
@@ -22,6 +22,8 @@ const FIELD_TIPS: [(&str, &str); 13] = [
     ("quoi faire quand le chemin est bloqué", "what to do when the way is blocked"),
     ("boutons de la console (L/R sur GBA)", "the console's buttons (L/R on GBA)"),
     ("comment naviguer dans les menus", "how to move through the menus"),
+    ("stratégie d'équipe : IV, EV, natures, talents (3e à 5e génération)", "team strategy: IVs, EVs, natures, abilities (Gen 3 to 5)"),
+    ("comment marche ./g fight dans ce jeu", "how ./g fight works in this game"),
 ];
 
 /// The same rules as Python's str.format for the template: {name} of a known field, {{ and }} for braces.

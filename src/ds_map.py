@@ -24,9 +24,10 @@ DS_MARKS = {'"': ('"', "hautes herbes", 0x3f8f3a), "~": ("~", "eau", 0x3d7cc9), 
             "<": ("<", "rebord (saut ←)", 0xb48c5c), "^": ("^", "rebord (saut ↑)", 0xb48c5c),
             "v": ("v", "rebord (saut ↓)", 0xb48c5c)}
 DS_DOOR, DS_OUTSIDE = 0x8a6a4a, "hors carte"
+VOID = 8   # (a photographed tile no brighter than this in any channel: the black void round a room)
 
 
-def ds_full_map(reader, ident, grid, me, objects, dest, exits, space):
+def ds_full_map(reader, ident, grid, me, objects, dest, exits, space, photo=None):
     """full_map for the DS readers, from walk_grid's tiles: {"rows", "warps", "exits", "objects", "colors", "kinds",
     "labels", "bridges", "origin"}. The part shown: outdoors the loaded pieces, elsewhere play4.map_view's (what the
     player can reach without crossing a wall, one tile around: a room's piece is mostly walls). Rows / colors / kinds
@@ -35,13 +36,19 @@ def ds_full_map(reader, ident, grid, me, objects, dest, exits, space):
     not loaded is a space (colour 0, label "hors carte").
     ident: what the map's tiles depend on besides grid (the map), for the cache; dest(x, y): where a 'D' leads (a
     name); objects: map_objects() ('N' in the rows); exits: {"nord" / "sud" / "ouest" / "est": place};
-    space: a DS_SPACES key. Also "player_icon": reader.player_icon(), the PNG of the player's head (None unknown)."""
+    space: a DS_SPACES key; photo: {(x, y): 0xRRGGBB} the tiles' real colours where known (ds_photo: seen on the
+    top screen), over the plain ones. Also "player_icon": reader.player_icon(), the PNG of the player's head (None
+    unknown)."""
     if not grid or me not in grid:   # (server.map_view puts '@' at the player's x, y: his row must be a whole one)
         return None
-    key = (ident, space, len(grid), next(iter(grid)), hash(tuple(grid.values())))
+    # (indoors, the tiles photographed black: the void round a room, walkable in its piece's collision data; the part
+    # shown stops there, else it ran through a gap in the walls over the whole empty piece: Lucio's room, 32 x 32)
+    void = frozenset(p for p, c in photo.items() if max(c >> 16, (c >> 8) & 255, c & 255) <= VOID) \
+        if photo and space != "outside" else frozenset()
+    key = (ident, space, len(grid), next(iter(grid)), hash(tuple(grid.values())), void)
     cached = getattr(reader, "_full_map", None)
     if not (cached and cached[0] == key and me in cached[1]):
-        reader._full_map = cached = ds_map_base(key, grid, me, dest, space)
+        reader._full_map = cached = ds_map_base(key, grid, me, dest, space, void)
     base = cached[2]
     x0, x1, y0, y1 = base["box"]
     rows = list(base["rows"])
@@ -53,19 +60,44 @@ def ds_full_map(reader, ident, grid, me, objects, dest, exits, space):
         icon = reader.player_icon()
     except Exception:  # noqa: BLE001
         icon = None
-    return {**{k: v for k, v in base.items() if k != "box"}, "rows": rows, "objects": shown, "exits": exits,
-            "player_icon": icon}
+    colours = base["colors"]
+    if photo:
+        colours = [list(c) for c in colours]
+        for (x, y), rgb in photo.items():
+            if x0 <= x <= x1 and y0 <= y <= y1 and rows[y - y0][x - x0] != " ":
+                colours[y - y0][x - x0] = rgb
+        photo_gaps(photo, colours, rows, x0, y0)
+    return {**{k: v for k, v in base.items() if k != "box"}, "rows": rows, "colors": colours, "objects": shown,
+            "exits": exits, "player_icon": icon}
 
 
-def ds_map_base(key, grid, me, dest, space):
+def photo_gaps(photo, colours, rows, x0, y0):
+    """The tiles never photographed among photographed ones (a character always stands there): the mean colour of
+    their photographed neighbours (at least 3 of the 8), so no plain square shows in the middle of the real ones."""
+    around = ((-1, -1), (0, -1), (1, -1), (-1, 0), (1, 0), (-1, 1), (0, 1), (1, 1))
+    gaps = {(x + a, y + b) for x, y in photo for a, b in around} - photo.keys()
+    h, w = len(rows), len(rows[0]) if rows else 0
+    for gx, gy in gaps:
+        x, y = gx - x0, gy - y0
+        if not (0 <= y < h and 0 <= x < w) or rows[y][x] == " ":
+            continue
+        near = [photo[(gx + a, gy + b)] for a, b in around if (gx + a, gy + b) in photo]
+        if len(near) >= 3:
+            colours[y][x] = ((sum(c >> 16 for c in near) // len(near)) << 16
+                             | (sum((c >> 8) & 255 for c in near) // len(near)) << 8
+                             | sum(c & 255 for c in near) // len(near))
+
+
+def ds_map_base(key, grid, me, dest, space, void=frozenset()):
     """ds_full_map's cached part, (key, the tiles reached, base): the rows, colours, kinds, labels, warps and bridges
-    of the part shown (its box: "box"), the objects and the player's head left for each call."""
+    of the part shown (its box: "box"), the objects and the player's head left for each call. void: tiles not
+    walked into when finding what the player reaches (seen black on the top screen), shown as they are."""
     # (outdoors all the loaded pieces: beyond what is reached are trees, cliffs, the next routes' edges)
     useful, todo = (set(grid), []) if space == "outside" else ({me}, [me])
     while todo:
         x, y = todo.pop()
         for n in ((x + 1, y), (x - 1, y), (x, y + 1), (x, y - 1)):
-            if n not in useful and grid.get(n, "#") != "#":
+            if n not in useful and grid.get(n, "#") != "#" and n not in void:
                 useful.add(n)
                 todo.append(n)
     gx, gy = [p[0] for p in grid], [p[1] for p in grid]

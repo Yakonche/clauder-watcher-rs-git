@@ -95,5 +95,72 @@ class Formulas(unittest.TestCase):
         self.assertEqual(balls.pick(rows)["key"], "poke")
 
 
+class LastItem(unittest.TestCase):
+    """The battle bag's « Dernier objet utilisé » bar (Gen 4): BattleSystem bagCursor +0x5C, item +0x1E."""
+
+    def reader(self, item, pocket, qty):
+        import numpy as np
+        from ram4 import RAM0
+        mem = np.zeros(0x10000, np.uint8)
+        bs, cur, bag = RAM0 + 0x100, RAM0 + 0x400, RAM0 + 0x1000
+        mem[0x100 + 0x58:0x100 + 0x60] = np.frombuffer(np.array([bag, cur], "<u4").tobytes(), np.uint8)
+        mem[0x400 + 0x1E:0x400 + 0x22] = np.frombuffer(np.array([item, pocket], "<u2").tobytes(), np.uint8)
+        mem[0x1000 + 4 * 300:0x1000 + 4 * 301] = np.frombuffer(np.array([item, qty], "<u2").tobytes(), np.uint8)
+
+        class R:
+            family = "dpt"
+            ram = staticmethod(lambda: mem)
+            u32 = staticmethod(lambda a: int(mem[a - RAM0:a - RAM0 + 4].view("<u4")[0]))
+            is_ptr = staticmethod(lambda a: RAM0 <= a < RAM0 + len(mem))
+        old = balls.battle_system4
+        balls.battle_system4 = lambda r: bs
+        self.addCleanup(setattr, balls, "battle_system4", old)
+        return R()
+
+    def test_the_item_of_the_bar(self):
+        self.assertEqual(balls.last_item4(self.reader(2, 2, 28)), 2)
+
+    def test_an_item_used_up_is_not_offered(self):
+        self.assertIsNone(balls.last_item4(self.reader(23, 0, 0)))
+
+    def test_no_item_or_a_strange_pocket(self):
+        self.assertIsNone(balls.last_item4(self.reader(0, 0, 5)))
+        self.assertIsNone(balls.last_item4(self.reader(2, 9, 5)))
+
+
+class LastItem5(unittest.TestCase):
+    """Gen 5: the bar's item in the heap block "myitem_savedata.c", data (tag + 0x18) + 0x28."""
+
+    def reader(self, item, pocket, qty):
+        import numpy as np
+        mem = np.zeros(0x10000, np.uint8)
+        tag = 0x200
+        mem[tag - 0x14:tag - 0x12] = np.frombuffer(b"DU", np.uint8)
+        mem[tag:tag + 18] = np.frombuffer(b"myitem_savedata.c\0", np.uint8)
+        mem[tag + 0x40:tag + 0x44] = np.frombuffer(np.array([item, pocket], "<u2").tobytes(), np.uint8)
+        bag = 0x4000
+        mem[bag + 0x7D8:bag + 0x7DC] = np.frombuffer(np.array([item, qty], "<u2").tobytes(), np.uint8)
+
+        class Save:
+            offset = staticmethod(lambda name: bag)
+
+        class R:
+            POCKETS = (("items", 0x000, 310), ("medicine", 0x7D8, 48))
+            save5 = Save()
+            ram = staticmethod(lambda: mem)
+            save_at = staticmethod(lambda: 0)
+        return R()
+
+    def test_the_item_of_the_bar(self):
+        r = self.reader(155, 0, 3)
+        self.assertEqual(balls.last_item5(r), 155)
+        self.assertEqual(balls.last_item(r), 155)   # (no battle_at: Gen 5)
+
+    def test_used_up_none_or_strange(self):
+        self.assertIsNone(balls.last_item5(self.reader(30, 0, 0)))
+        self.assertIsNone(balls.last_item5(self.reader(0, 0, 3)))
+        self.assertIsNone(balls.last_item5(self.reader(4, 7, 3)))
+
+
 if __name__ == "__main__":
     unittest.main()

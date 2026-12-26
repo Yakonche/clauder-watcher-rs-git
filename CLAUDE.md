@@ -42,8 +42,9 @@ must not read it: the window passes `claudeMdExcludes` for this file (keep it th
 | `src/opreg.py`, `menus.py`, `layout.py`, `reader.py` | the shared systems: op registry (`@GAME.op("goto", args=…)`, one per routed module: play4 `OPS`, ram_pmd), the menu-navigation engine (`Menu` model, `plan` / `drive` / `walk`), memory structures declared as data (`Layout`: one unpack when possible, field by field otherwise), the readers' common base (`GameReader`: required methods, optional capabilities, `supports()`) |
 | `tests/` | unit tests (`python -m unittest discover tests`): catch maths, `./g` parsing, op registry, menus planner, layouts (offsets checked against the pret .sym files and struct sizes), readers |
 | `src/play.py` | client: starts the server if needed, sends one JSON command, prints a compact state (`play.fmt`) |
-| `src/balls.py`, `legends.py`, `journal.py`, `pokedex.py`, `boxes.py`, `boxmon.py`, `damage*.py` | ball choice, event legendaries, recording, Pokédex, PC boxes, box stats, damage bounds |
+| `src/balls.py`, `legends.py`, `journal.py`, `pokedex.py`, `boxes.py`, `boxmon.py`, `fiche.py`, `damage*.py` | ball choice, event legendaries, recording, Pokédex, PC boxes, box stats, the agent's sheets (IVs, EVs), damage bounds |
 | `src/blender.py`, `poffin.py`, `voltorb.py`, `contest.py`, `dig.py` | engine-played mini-games |
+| `src/ds_photo.py` | DS minimap's real tile colours, photographed from the top screen with the live camera (Gen 4 and 5) |
 | `src/mapart.py` | minimap colours (Gen 3: metatiles from the ROM tilesets, LZ77; Gen 1: cell identity → plausible colours) and French cell labels (pret metatile behaviours) |
 | `src/covers.py` | menu box art: for a ROM without `rom/<name>.png/.jpg/.jpeg`, Haiku (web search) picks from real libretro-thumbnails names (GitHub tree API, `Named_Boxarts` lists cached 30 days, incl. .nds) or other links; else Claude draws an SVG rendered by resvg_py. 512 px high PNG. `runtime/covers.log`, retry memo `covers.json`, lock `covers.lock`. HTTPS via truststore (Python's bundle misses GitHub API's issuer) |
 | `src/icons.py`, `item_icons.py` | Pokémon icons from each ROM into `data/icons/<game>/<dex>.png` (built once at server start), FR/EN species names from `data/gen3/species.json`; item icons |
@@ -75,7 +76,7 @@ must not read it: the window passes `claudeMdExcludes` for this file (keep it th
   ledges `v ^ < >`), `press "a up*3 wait60 hold:right:40"` (+ `l`, `r` on GBA/DS), `walk dx dy` (Gen 3 holds B), `goto x
   y` (BFS over the whole map), `text [n]`, `fight k [cible]`, `run`, `catch [ball]`, `use k [m]` (Mystery Dungeon bag
   item), `save/load name`, `tick n`, `quit`. Every answer ends with `image:` (screenshot path).
-- Also (see topics): DS `touch`, `drag`, `stroke`; `fly <lieu>`, `event [nom]`, `box`, `dex`, `type` (MD Sky);
+- Also (see topics): DS `touch`, `drag`, `stroke`; `fly <lieu>`, `event [nom]`, `box`, `dex`, `fiche` (Gen 3-5), `type` (MD Sky);
   mini-games `blend`, `poffin`, `voltorbe`, `concours`, `fouille`.
 - Dashboard ops (`DASH_OPS`, answered **even while a command runs** by `serve_peeks` → `dash_op`): `peek`, `palette
   gbc|green|grey`, `sound` (`{"volume": 0..100}`, 0 = off; old `{"on": bool}`; off at every start, the window re-sends
@@ -268,8 +269,16 @@ must not read it: the window passes `claudeMdExcludes` for this file (keep it th
 - `screen_size` normal | grand | seul (`App.solo`, Shift+F11; no stylus, no filters); grand = usage and map boxes side
   by side; size changes slide (`grow`, `SIZE_MOVE` 0.35 s). Long titles (`title_text`) cut with "…", scroll on hover.
   Right click on box art opens `agent\<game>\ordres.md` (`Editor.orders`).
+- Feed "lu :" for the DS: Gen 1-3 put `| lu : …` in the message; the DS answers keep the texts read in `screen:`
+  only (the agent reads them once). `worker::screen_said` turns that block into `| lu : …` on its `>>` line (not a
+  Game Boy box drawn with ┌│└, not when the message quotes already): no token added.
+- Agent screenshots, DS read in memory (`Game.top_only`): on the map, free (no menu, battle, busy, C-Gear message),
+  the top screen alone (512×384, half the tokens); `screenshot_part: top` → `image: … (écran du haut seul)`; the
+  template's DS paragraph says so (not for blind DS games nor Mystery Dungeon).
 - DS: both screens; mouse on the bottom one = stylus (`Worker::stylus` → dash op `stylus`; must not share a name with
-  the agent's `touch`).
+  the agent's `touch`). `frame::screen_fit`: the 256×384 picture as two parts (uv halves), side by side (6 console
+  px apart) when their whole-pixel scale is at least the stacked one (grand, seul), else stacked; `lerp_fit` slides
+  each part between sizes; `App.screen_at` holds the parts' rects (seul grows from them); filters drawn per part.
 - Display F6 (`look`): net, lissé, LCD grid, lines, period colours (`lcd_colours`, libretro gba/gbc-color matrices);
   window only. DMG palettes `games.DMG_PALETTES`, op `palette`.
 - Replays tab (`Menu.replays`) → `Worker::start_replay`; F2 pause, F3 `leave_replay`, F9 speed, orders refused.
@@ -586,6 +595,30 @@ must not read it: the window passes `claudeMdExcludes` for this file (keep it th
   Em; R/S one trip only (0xCE); FRLG var 0x4076 ≥5. Refused in battle, off CB2_OVERWORLD, `field_locked()`, full pocket.
 
 ### Gen 4-5 (DS) readers
+- Move lines (power, type, accuracy, base PP): the Gen 3 `moves.json` stops at move 354, so Gen 4 moves showed a "?"
+  type pill (Close Combat, Shadow Claw, X-Scissor...). `damage_ds.move_basics(name, family)` reads the ROM's move
+  narc (the same files as `move_table`; Gen 4 power +3, type +4, acc +5, PP +6; Gen 5 type +0, power +3, acc +4,
+  PP +5; never-misses 0 / 101 both given as 0). ram4_menus `move_of` uses it for moves without a Gen 3 entry; ram5
+  takes the whole ROM table (`move_types`, `full_pp`, `move_facts`; Curse a Ghost move), and its party moves (were a
+  hard "?") go through `move_and_pp`. Checked: the user's Platinum Infernape and the foe's Garchomp, English White.
+- Opponent's moves on its card (window only, `games.hide_foes` drops them for the agent): Gen 4 `enemies` turns the
+  BattleMon's move_ids / pp into `move_of` dicts (max PP = the move's base, PP ups not known); Gen 5 `foe_moves`
+  reads the battle structure's 4 BATTLE_MOVE5 (move, PP, max PP). Seen: Platinum wild Golbat (PP spent shown),
+  White Cheren's Oshawott. A wild opponent's card stays folded (cards.rs: not in the battle's auto-unfold) except
+  during a catch attempt. The window's balls table (`peek`'s `balls`, all gens) only once a catch was tried in this
+  wild battle: `Game.catching` set by `catch` or any command naming a ball, cleared when the battle ends
+  (game_peek.peek_balls); the agent's own BALLS block in `state` is unchanged.
+- Play time (`playtime` [h, m, s], the team header's "Temps de jeu"): Gen 4 `ds_layouts.PLAY_TIME` at TrainerInfo
+  + 0x22 (Platinum 0x8A in the general block, seen ticking; D/P, HG/SS 0x86 from PKHeX, not seen); Gen 5 the heap
+  block tagged "playtime.c" ("DU" mark 0x14 before), data at tag + 0x18 (White seen ticking; B2/W2 assumed), place
+  kept, rescanned at most every 5 s. Not in the save image near the team (0x3B428 past `save_at` in White).
+- Team read mid-encryption (Gen 4 and 5 `party`): the field runs at 30 fps, so on every other frame the game may be
+  halfway through encrypting again a team Pokémon it just read (Pokemon_ExitDecryptionContext clears the flags
+  first): half its words scrambled. Seen in Platinum: Castorno rewritten every 2 frames, even standing still; the
+  checksum failed (team cut at slot 2) or held with noise in the battle values (N.185, PV 13494/64391, XP < 0).
+  `ds_common.whole` (level 1-100, HP ≤ max ≤ 999, XP within the level) + a slot that fails = its last whole reading
+  by personality (`kept`; the first 4 bytes are never encrypted). `flags` bits 0/1 (decrypted in place) read as
+  plain. Checked on the user's save: 900 frames walking, 900 whole teams.
 - Gen 5 battle parties (ds_layouts.BATTLE_PARTY5, ram5.battle_party): per trainer 6 u32 pointers to BATTLE_POKEMON5
   structures + u8 count (0x1C each, trainers one after the other: mine, then the opponent's; twice, one per copy of
   the structures). Battle order: the ones on the field first (a switch moves the sent one to the front; B2 seen).
@@ -955,6 +988,46 @@ Sky (European ROM):
   (`wCurMapWarpEventCount` is stale). French `Tilesets` = English offset +0x15. TRAP: `wOverworldMapBlocks` is shared
   (PC, pictures): live blocks used only if 3/4 match ROM. Colours from VRAM + `wBGPals1` once `screen_matches`. goto =
   goto_full BFS.
+- Agent's picture of a DS: the top screen alone (`Game.top_only`) when free on the map, and on D/P/Pt's region map (Fly,
+  Town Map: `server.map_panel` knows the touch screen's pale panel + orange magnifier by its picture; zoomed in, the
+  panel describes the place: both screens). HG/SS and Gen 5 pick the place on the touch screen: both.
+- DS minimap colours (`ds_photo`, Gen 4 and 5): the 3D maps have no per-tile colour, so `ds_full_map(photo=…)` overlays
+  colours photographed from the top screen. Camera = field+0x24 in Platinum (found by shape elsewhere: sin²+cos² of
+  half fov = 1, aspect 0x1555): fx32 fovSin, fovCos, aspect, near, far, position +0x14, target +0x20 (= the player's
+  object position; distance 0x29AEC1, angle x 0xD602, fov 0x5C1). Each top-screen pixel's ray meets the ground at the
+  target's height; pixels within 0.3 tile of a tile's middle average into it. `track` (Game.step, every frame once
+  `_photos` exists) keeps the camera of the last LAG+1 frames: the picture is LAG=2 frames behind memory (measured
+  walking: Platinum 1 = 2, White 2; the field runs at 30 fps), so photos are taken walking too (every 0.5 s at
+  most, with that older camera); none for SETTLE=90 frames after a jump > 2 tiles (door fade). Also needed: on_map,
+  not busy / signpost / battle / open_menu, picture not flat. Skipped: characters' tiles and the one above each,
+  the player's 3×4 around (between two tiles while walking). TRAP (fixed): needing to stand still (two looks 1.5 s
+  apart) left the overworld green in real play. 4 colours kept per tile,
+  channel median (banner, start menu voted out); `photo_gaps` fills unseen tiles with ≥ 3 photographed neighbours.
+  Stored `runtime/ds-photo/<game>/m0.json` (overworld) / `m<matrix>-<map>.json`, every 30 s. Checked in Platinum
+  (Jubilife: doors, lamp posts, paving on their tiles); D/P and HG/SS untested (no photo if the camera is not found).
+  TRAP (fixed): Platinum's 3D top screen has a 1-pixel frame of its clear colour 0x242424 on all four edges; a tile
+  cut by the edge kept only those pixels (≥ 6), so rows of dark tiles crossed the minimap (Route 223), and the
+  lower-middle median of 2 colours kept the dark one. `BORDER` = 2 px left out at each edge; `EDGE_GREY` values
+  dropped when a stored map is read. White has no such frame.
+  Time of day: each kept colour carries its light (`pack`: r, g, b in half 31sts over the 24 colour bits; 0 = unknown,
+  taken before 2026-12-25) and `Photos.colours` gives the whole map in the light of now (`all_relit`, 60 000 tiles in
+  ~55 ms when it changes; `DAY` until it is read). TRAP (was): raw colours kept, so at dawn only the tiles on screen
+  turned to day. `lit` = the DS's lighting on level ground: light 0 × (diffuse·fall + ambient + specular·shine) +
+  emission, at most 31 (without the specular part every night was 15 % too dark). Gen 4: AreaLightManager at Platinum's
+  field+0x4C (templates of 48 B, current index +8, attributes +0xC: direction +0, light 0 +0x18, material +0x20), found
+  by shape in D/P, HG/SS (untested). Gen 5: heap block "field_light.c", light of now +0x35E, direction +0x366,
+  material +0x37E (it slides from one hour to the next). Rain / snow fog (Gen 4 FogManager, the pointer before the
+  light's) is taken off per tile by its depth; > 75 % hidden = kept raw, unknown. Measured 1 h / 12 h / 18 h, mean
+  error of 255: 2-6 clear, 5-25 under rain, White 3-14 (40-80 without). To test an hour: patch the state's "RTC."
+  section, BCD yy mm dd dow hh mm ss at +0x1B and +0x2E (hh | 0x40 from noon).
+  Gen 5 (`camera5`): no known pointer; the whole RAM searched (at most every 5 s) for the shape (fov sin 0x576 in
+  B/W, cos, aspect 0x1555), position words 7-9, up 10-12, target 13-15, target within 3 tiles of the player (aimed
+  ~1 tile ahead indoors, on him outdoors), cached and rechecked each look. Ground = the player's fy; standing = his
+  fx / fz on the tile middle; camera words unchanged between the two looks. Key `m<matrix>` for an outdoor matrix,
+  `m<matrix>-<zone>` for a one-piece one. No open_menu check (the X menu is on the bottom screen). Checked in the
+  English White (Pokémon Center inside and out, the town around). ~10 ms per photo.
+- ram5 `slot`: an entry with zone 0xFFFF (a stale copy at 0, 0, English White's Pokémon Center after a whiteout) is
+  no character: the scan found it before the player and the whole map read as empty.
 - Gen 3 `PlayerAvatar.flags`: 1 foot, 2 Mach, 4 Acro, 8 surf, 0x10 underwater. `step_press` holds until the tile
   changes; B only on foot. `walk` waits for `stepping()` to end.
 - Gen 3 elevation: block bits 12-15 (1 water, 3 land, 4+ above, 0 transition, 15 both); ObjectEvent +0x0B nibbles =
@@ -987,6 +1060,23 @@ Sky (European ROM):
   MapObject 0x128 (HG/SS 0x12C): +0x10 sprite, +0x20 script, +0x28 facing, +0x38 data. Gen 5: sprite u16 at -0x30,
   script at -0x28 from tile x; events: char entry 0x24, warp entry 0x14 (coord type +6: 1 = rail). TRAP: HG/SS land
   permissions start at 0x14 + u16 @0x12.
+- Battle box (window): a team card goes under the VS only with `active` on its party entry. Gen 1-3 set it in their
+  readers; Gen 4 from `fighters` (place → party index, `ram4_battle.enemies`) in ram4 read_state; Gen 5 from
+  `front_fighters` in ram5 read_state: the first `RULE_FIELD[rule]` of the battle party (2 double, 3 triple) at
+  places 0, 2, 4 (Gen 4's even places) → team slot. Checked: Platinum Luxray vs Tentacruel, White single trainer;
+  Gen 5 doubles only by unit test (no double-battle save). Tag battle: battle numbers mine 0..5, partner 6..11
+  (`PARTNER_IDS`, assumed from foes at 12..23, not seen), opponents 12..23; a partner's structure goes to
+  `partner_at`, not foes, and halves `front_fighters`' count. Gen 4: a place no team member fills is a partner's.
+- Overworld filler pieces (matrix cells naming no map: Gen 4 map id 0, Gen 5 zone 0xFFFFFFFF, White files 104 / 106)
+  are loaded like real ones, all blocked tiles of kind 0 in Gen 4: full_map drops them (`ram4_field.no_filler`,
+  ram5 `full_map`) so they show as "hors carte", not a band of "obstacle" (Route 223's west side, x 800..831).
+  walk_grid keeps them for the agent.
+- Rooms in a big piece (Lucio's room, Platinum map 183: a 17 x 13 room in a 32 x 32 piece, the rest walkable tiles
+  of kind 0 the top screen shows black): `ds_map_base`'s flood went through the gap of the bottom wall (an object
+  stands there) over the whole piece, shown beige (unphotographed floor), the room in a corner. Indoors the flood now
+  stops at tiles photographed black (`VOID`: every channel ≤ 8; the void set is in the cache key). The window paints
+  the map view black (`minimap::AROUND`) and centres a map smaller than the view (`view`). server.map_view (the
+  agent's text) still floods the whole piece.
 - Gen 4 ledges carry the collision bit (0x8038 east, 0x803B south): `cell` checks ledge first.
 - Seamless zones (`Gen4Reader.seamless`): D/P/Pt outdoor zones with matrix 0 (u16 +2 of map header) share coordinates;
   HG/SS matrix id u16 at +4 (towns/routes 0, buildings their own). goto/walk/`walk_dir` cross edges (Gen 5 via
@@ -1013,8 +1103,11 @@ Sky (European ROM):
 - `owned` on opponents (`Game.mark_owned`); `ENEMY` lines end "déjà capturé" / "JAMAIS CAPTURÉ"; `./g state` lists every
   ENEMY.
 - The agent never gets the hidden part: `games.hide_foes` keeps what the battle screen shows (species, nick, dex, level,
-  HP, status, types, owned, shiny), applied to every `handle` reply and in play.py (speed and sound answer with a full peek); only
+  HP, status, types, owned, shiny, `ev`), applied to every `handle` reply and in play.py (speed and sound answer with a full peek); only
   window peeks carry moves, stats, ability, nature, item.
+- `ev` on opponents (Gen 3-5, `fiche.mark_yields`, called in `handle` before `hide_foes`): EVs their K.O. gives, from
+  the species' base stats (Gen 3 table; DS ROM personal file `ev_yield`, u16 at +10, 2 bits a stat); ENEMY line
+  ` · EV : +2 Vit`. Not hidden information: it depends on the species only.
 - `foe_party` (only `battle` = 2, party order, `ram.ball_state`): Gen 1 `wEnemyMons`, Gen 2 `wOTPartyMons`, Gen 3
   gEnemyParty. Gen 4: battle type u32 before the context pointer (bit 3 partner, 4 two foes); four `Party *` at +0x38
   (`copy_ptr`), [3] valid only with bit 3/4; values from battle data (XOR by PID unless decrypted flag); a failed read
@@ -1084,6 +1177,16 @@ Sky (European ROM):
 - Non-first ball: Gen 3 `server.catch3` steers by the `menu` line; Gen 4/5 `play4.catch`/`ball_slot` reads the battle
   bag page from memory (`balls.bag_screen`; the game remembers the page), pages with arrows, touches the slot, USE. Gen
   4/5 first ball: BAG → Balls → ball → USE by touch (~2 s per screen).
+- Gen 4 « Dernier objet utilisé » (the battle bag's long bottom bar, `balls.LAST_ITEM` (104,172)): a touch opens the
+  item's page, USE at the same place. `balls.last_item4` reads it: BattleSystem +0x5C bagCursor, item u16 +0x1E, pocket
+  +0x20 (0 HP/PP, 1 status, 2 balls, 3 battle items), kept only while the battle's bag still holds it (a used-up item
+  has no bar). Found on French Platinum (Hyper Ball, then Guérison); DP / HGSS assume the same layout (pokeplatinum),
+  untested. Gen 5 (`balls.last_item5`): heap block tagged "myitem_savedata.c" (the bag cursor, alive all game), item
+  u16 at tag +0x18+0x28, pocket +0x2A, index in the pocket +0x20; the same bar ("LAST USED ITEM", same touches, then
+  the Pokémon to use it on); found on English White (Oran Berry, Fresh Water, Poké Ball), Black / B2W2 untested; the
+  item must still be in the save's bag. `balls.last_item` picks the generation, `balls.last_note` is the `state` text.
+  `catch` takes BAG → bar → USE when it is the chosen ball (White: 1st throw by the pocket, next ones by the bar);
+  `state`'s battle `menu:` names it with its touches (for repeated potions).
 - Formulas (pret, verified by trial counts): Gen 3/4 a = rate·ball/10·(3H−2h)/(3H), ×2 sleep/freeze, ×1.5 other; caught
   > 254, else 4 shakes at 1048560/sqrt(sqrt(16711680/a)) of 65536. Gen 5 in 4096ths, ×2.5 sleep/freeze, 3 shakes,
   critical capture. Unread conditions count ×1 and say so.
@@ -1219,6 +1322,14 @@ Sky (European ROM):
 - Boxes: shared `boxes()` schema; `boxes.py` writes `runtime/boxes-<game>.json` on crc32 change; `boxmon.py` computes
   stats from base stats. Gen 2 current box in SRAM `sBox`; French Gen 2 uses English `ported_from` SRAM symbols. HG/SS
   and Gen 5 save "current box" on close: `boxes()` uses the box shown.
+- Sheets (`fiche.py`, Gen 3-5 but not Mystery Dungeon): `./g fiche [k]` (team: stats, IVs, EVs / 510, nature, ability, Pokérus,
+  moves with type, category, power), `./g fiche boite [n]` / `boite <espèce>` (a line per stored Pokémon, FR or EN
+  name). Kept out of the team line, which is reread at every command. IVs/EVs order: HP, Atk, Def, Speed, SpA, SpD.
+  Data: Gen 3 `party()` / box cards carry `ivs`, `evs`; DS `ds_common.genes_of` (PID nature in Gen 4, its own byte in
+  Gen 5) and `ds_boxes.traits`, so DS team cards carry ability and nature too. Gen 3 category by type; Hidden Power's
+  type and power from the IVs. Checked: stats recomputed for 107 Pokémon (Emerald, Platinum, White) with 0
+  contradiction; EVs won in real battles as announced in the three. EVs show in the stats at the next level up only.
+  TRAP: compare a team before / after by slot, not species (White has two identical TEPIG). Tests: test_fiche.py.
 - Storage screen `menu:` lines + `storage_cursor()`. TRAP: French Gen 3 storage tasks are unnamed, located by distance
   from Task_PokeStorageMain. Gen 2 cursor is a sprite: `advance_text12` stops on it. HG/SS and Gen 5 identify screens by
   the cursor helper's place-table geometry (language independent). TRAP: the first key after opening is often eaten:
@@ -1285,6 +1396,15 @@ Sky (European ROM):
   weakest, not the strongest; catch up while advancing; on-the-spot training only if the next boss is out of reach (best
   Pokémon 3+ levels under its ace, or a loss) and 2 steps max (noted "étape 1/2" in memoire.md); no stricter level goals
   in memoire.md; a very low newcomer (>10 behind) does not stop the run.
+- Team strategy: `{team_note}` = `agent.team_note` (Gen 3-5, "" for Gen 1-2 and Mystery Dungeon; ~4,000 characters),
+  between "Équipe équilibrée" and "Combats". "Plan d'équipe" in memoire.md (role, nature, EV target, moves, item); no EV
+  session before the League, sessions after it (exempt from the 2-step training limit); "Meilleur exemplaire" = the
+  one exception to "Pas de doublon" (a species of the plan, 5 catches at most, never a legendary, shiny or gift). Per game:
+  category by type (Gen 3) or move, Synchronize and EV berries (Emerald, Gen 4-5), Power items (Gen 4-5), wings and
+  reusable TMs (Gen 5), where the Macho Brace is (R/S/E, FRLG).
+- TRAP: a new `{field}` needs `agent.agent_dir` AND `TEMPLATE_FIELDS` / `FIELD_TIPS` in ui/editor.rs, else F1 refuses to save
+  (`{fight_note}` was missing there until 2026-12-26; test_fiche checks it, skipped where watcher/ is absent). Put the
+  template in place only with the new engine built: an older one raises KeyError on it. F:\cpp-test's `data` is the live one.
 - Battles: never flee wild battles nor dodge trainers unless the team's weakest is more than 10 levels above the foe;
   fight every trainer (no `!` left); cheapest healing item; balanced types and moves.
 - Captures: `catch_note`, ball choice, Master Ball rule; Safari/Great Marsh/Pal Park/Contest bullet under "Choisir la
@@ -1335,6 +1455,8 @@ Sky (European ROM):
 
 ## Open items
 
+- `./g fiche` / `ev` / `{team_note}`: not run on D/P, HG/SS, Black, B2/W2, nor on a FireRed or Ruby team; no agent has played
+  with the strategy rules yet; DS cards with ability / nature and the F1 save not seen in the window.
 - Gen 5 doubles are not flagged `double`: the first `fight` of a double-battle turn says "tour joué" after only
   the first Pokémon's choice. Gen 5 triple / rotation / two-trainer battles: field reading not seen in a state.
 - Trainer party balls: Gen 2 never seen in a trainer battle, Gen 1 only in glitch ones; Gen 5 two-trainer / partner

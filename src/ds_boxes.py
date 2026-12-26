@@ -5,7 +5,7 @@ import numpy as np
 import games
 import rom4
 import shiny
-from ds_common import form_of, gender_of, text4, text5, unshuffle
+from ds_common import form_of, gender_of, genes_of, text4, text5, unshuffle
 from ds_layouts import BOX_POKEMON, PERSONAL
 from reader import exp_curve
 
@@ -38,8 +38,7 @@ def decode_box(raw, gen=4):
             # (the whole card: moves, PP and PP ups, IVs and EVs (HP, attack, defence, speed, special attack,
             # special defence), ability, nature: Gen 4 the personality's, Gen 5 its own byte)
             "moves": b["moves"], "pp": b["pp"], "pp_ups": b["pp_ups"],
-            "ivs": [iv >> 5 * i & 31 for i in range(6)], "evs": a["evs"],
-            "ability": a["ability"], "nature": b["nature"] % 25 if gen == 5 else pid % 25}
+            **genes_of(pid, block, gen)}
 
 
 _personal_files = {}
@@ -104,25 +103,31 @@ def nature_names():
     return _NATURES
 
 
+def traits(reader, m):
+    """The card's ability and nature (names; ds_common.genes_of's numbers in `m`), IVs and EVs, of a Pokémon of the
+    team or of a box."""
+    import ram3
+    nature = nature_names()[m["nature"]] if m["nature"] < len(nature_names()) else ""
+    ab, known = m["ability"], reader.names.get("abilities") or []
+    ability = known[ab] if 0 < ab < len(known) and known[ab] else ""
+    if not ability and 0 < ab < 78:   # (the Gen 3 table's: the ROM's own list not found)
+        ability = ram3.data_table("abilities")[ab]["name"]
+    return {"ability": ability, "nature": nature, "nature_effect": ram3.NATURE_EFFECT.get(m["nature"], ""),
+            "ivs": list(m["ivs"]), "evs": list(m["evs"])}
+
+
 def box_card(reader, m, gen, level, group, types, move):
     """A stored Pokémon's team-card fields (Gen 4 / 5, decode_box's `m`): moves with PP (`move(id, pp)`: the
     reader's move line and the move's base PP, 0 when not known; max PP with the PP ups), stats worked out
     (boxmon.stats3) with full HP, ability, nature, the experience bar's ends."""
     import boxmon
-    import ram3
     moves = []
     for mid, pp, ups in zip(m["moves"], m["pp"], m["pp_ups"]):
         if mid:
             mv, base = move(mid, pp)
             mv["max_pp"] = max(pp, base + ups * (base // 5)) if base else pp
             moves.append(mv)
-    nature = nature_names()[m["nature"]] if m["nature"] < len(nature_names()) else ""
-    ab, known = m["ability"], reader.names.get("abilities") or []
-    ability = known[ab] if 0 < ab < len(known) and known[ab] else ""
-    if not ability and 0 < ab < 78:   # (the Gen 3 table's: the ROM's own list not found)
-        ability = ram3.data_table("abilities")[ab]["name"]
-    out = {"types": types, "moves": moves, "status": "", "exp": m["exp"], "ability": ability, "nature": nature,
-           "nature_effect": ram3.NATURE_EFFECT.get(m["nature"], ""),
+    out = {"types": types, "moves": moves, "status": "", "exp": m["exp"], **traits(reader, m),
            "exp_level": exp_at(level, group), "exp_next": exp_at(level + 1, group) if level < 100 else 0}
     files = personal_files(reader.name)
     f = files[m["species"]] if m["species"] < len(files) else b""

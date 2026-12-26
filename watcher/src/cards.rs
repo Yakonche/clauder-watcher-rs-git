@@ -456,8 +456,13 @@ pub fn draw(ui: &mut egui::Ui, g: &Value, lang: &str, fold: &mut Fold, anim: boo
         items.push((key, mon, None, fights(mon)));
     }
     // during a battle the cards of the Pokémon on the field unfold by themselves (theirs and the opponent's),
-    // and fold again when they leave it (switch, faint, end of battle); a click still folds / unfolds any card
-    let fighting: std::collections::HashSet<String> = items.iter().filter(|it| it.3).map(|it| it.0.clone()).collect();
+    // and fold again when they leave it (switch, faint, end of battle); a click still folds / unfolds any card.
+    // A wild opponent's stays folded (its moves, opened by a click), but while a catch is tried: the engine sends
+    // `balls` then (game_peek.peek_balls), shown under its card
+    let wild = g["battle"].as_i64() == Some(1);
+    let catching = wild && g["balls"].as_array().is_some_and(|b| !b.is_empty());
+    let fighting: std::collections::HashSet<String> =
+        items.iter().filter(|it| it.3 && !(wild && it.2.is_some() && !catching)).map(|it| it.0.clone()).collect();
     if fighting != fold.auto {
         for k in fold.auto.difference(&fighting) {
             fold.open.remove(k);

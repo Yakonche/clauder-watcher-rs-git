@@ -13,6 +13,7 @@
   play.py concours [etat]         # Gen 3 Hoenn: a Pokémon Contest played by the engine (etat: its state, read only)
   play.py box [n|all]             # the PC's boxes as text (the current one, box n, a line per box)
   play.py box goto <place>        # storage screen: the cursor moved to that place of the box (or: goto equipe <k>)
+  play.py fiche [k | boite [n|nom]]   # Gen 3-5: IVs, EVs, nature, ability, moves' power (the team, or a box)
   play.py poffin [baie]           # Gen 4 Poffin House: picks the berry in the bag screen, stirs the pot to the end
   play.py fouille                 # D/P/Pt Underground: digs the wall faced (or its question / screen) to the end
   play.py state | save <name> | load <name> | speed <n> | quit
@@ -137,8 +138,9 @@ def fmt(st, op="state"):
                    f"{' ' + m['status'] if m['status'] else ''}{item} | {moves}")
     for e in st.get("enemies") or ([st["enemy"]] if "enemy" in st else []):  # two in a double battle
         caught = "" if "owned" not in e else " · déjà capturé" if e["owned"] else " · JAMAIS CAPTURÉ"
+        gives = f" · EV : {e['ev']}" if e.get("ev") else ""   # (what beating it gives: Gen 3 to 5)
         out.append(f"  ENEMY {e['species']} ({'/'.join(e['types'])}) L{e['level']} {e['hp']}/{e['max_hp']}"
-                   f"{' ' + e['status'] if e['status'] else ''}{caught}{shiny_note(e, st.get('battle'))}")
+                   f"{' ' + e['status'] if e['status'] else ''}{caught}{gives}{shiny_note(e, st.get('battle'))}")
     out += st.get("balls") or []   # (a wild battle: each ball's multiplier and chance per throw)
     if st.get("bag") and op == "state":
         out.append("bag: " + ", ".join(f"{name} x{qty}" for name, qty in st["bag"]))
@@ -147,7 +149,7 @@ def fmt(st, op="state"):
     if st.get("roamers") and op == "state":
         out.append("errants : " + " ; ".join(roamer_text(r) for r in st["roamers"]))
     if st.get("screenshot"):
-        out.append("image: " + st["screenshot"])
+        out.append("image: " + st["screenshot"] + (" (écran du haut seul)" if st.get("screenshot_part") == "top" else ""))
     if st["screen"]:
         out.append("screen:")
         out += ["  |" + r + "|" for r in st["screen"]]
@@ -163,7 +165,7 @@ def fmt(st, op="state"):
 # flags written inside a quoted name (`type "Zek --fin"`).
 FREE_TEXT = {   # op -> (field, sent even when empty): every word after the op, as one text
     "press": ("seq", True), "blend": ("berry", True), "concours": ("arg", True), "box": ("arg", True),
-    "dex": ("arg", True), "catch": ("ball", False), "fly": ("place", False), "event": ("name", False),
+    "dex": ("arg", True), "fiche": ("arg", True), "catch": ("ball", False), "fly": ("place", False), "event": ("name", False),
     "poffin": ("berry", False)}
 
 

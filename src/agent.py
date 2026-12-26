@@ -20,6 +20,8 @@ exec "$here/engine/ClaudePokemonEngine.exe" --play "$@"
 here=$(cd "$(dirname "$0")/../.." && pwd)
 exec "$here/.venv/Scripts/python.exe" "$here/src/play.py" "$@"
 """)
+# the ROMs of the Mystery Dungeon games (Explorers of Sky, Red Rescue Team): notes of their own
+MYSTERY_DUNGEON = ("C2SP", "B24P")
 NEW_MEMORY = """# Mémoire de partie
 
 ## Où j'en suis
@@ -81,6 +83,7 @@ def agent_dir(name):
                      2: "SWITCH, puis choisis la place (A)",
                      3: "ORDRE, puis choisis la place (A)"}.get(g["gen"], "ORDRE, puis choisis la place (A)"),
         exp_note=exp_note(name, g),
+        team_note=team_note(name, g),
         after_note=after_note(name, g),
         blocked_note="relis `./g map`, contourne (goto)" if gen1 else "regarde l'image, contourne",
         buttons_note=" ; boutons GBA en plus : `l`, `r`" if g["platform"] == "gba" else "",
@@ -142,13 +145,20 @@ def nds_notes(g):
                "haute, écran tactile = moitié basse. Un point de la moitié basse aux coordonnées image (ix, iy) vaut "
                "pour le stylet x = ix / 2 et y = (iy − 384) / 2 (x de 0 à 255, y de 0 à 191)." if ds else
                "Elle est agrandie ×2 (480×320).")
+    if ds and not g.get("blind") and g.get("header") not in MYSTERY_DUNGEON:
+        screens += (" Sur la carte, quand tu es libre de tes mouvements (ni menu, ni combat, ni texte), elle ne montre "
+                    "que l'écran du haut (512×384) : l'écran tactile n'y affiche que le "
+                    + ("C-Gear" if g.get("gen") == 5 else "Pokétch / Pokégear") + " ; la ligne `image:` le dit alors : "
+                    "« (écran du haut seul) »."
+                    + ("" if g.get("gen") == 5 else " Pareil sur la carte de Vol / Carte (Diamant / Perle / Platine) : "
+                       "le curseur s'y déplace avec les flèches, la loupe de l'écran tactile ne sert à rien."))
     stylus = ("**Stylet** (écran du bas, "
               "x 0-255, y 0-191) : `./g touch x y [images]` = un appui (6 images par défaut, 60 = 1 s) ; "
               "`./g drag x1 y1 x2 y2 [images]` = un glissé droit ; `./g stroke \"x,y x,y x,y\" [images "
               "par segment]` = un tracé libre sans lever le stylet (plus de points = courbe plus fine ; "
               "moins d'images = plus rapide) ; dans `press`, `touch:x,y:6` enchaîne des appuis avec des "
               "`waitN` entre eux pour tenir un rythme exact. " if ds else "")
-    if g.get("header") in ("C2SP", "B24P"):  # Mystery Dungeon (Sky, Red Rescue Team): a dungeon's floor is read (ram_pmd)
+    if g.get("header") in MYSTERY_DUNGEON:  # Mystery Dungeon (Sky, Red Rescue Team): a dungeon's floor is read (ram_pmd)
         buttons = (" ; boutons DS en plus : `x`, `y`, `l`, `r` (X ouvre le menu, A = attaque de base face à "
                    "l'ennemi, B tenu = courir). " + stylus if ds else
                    " (A = attaque de base face à l'ennemi, B = menu, B tenu + direction = courir). ")
@@ -271,7 +281,10 @@ def nds_notes(g):
                              + "`./g text [n]` avance un dialogue et s'arrête dès qu'un choix attend (réponds avec "
                              "`press` : A = premier choix, `down` puis A = le suivant). `./g fight n` (attaque 1 à 4), "
                              "`./g run` (fuite) et `./g catch [ball]` (la Ball du meilleur rapport, ou celle nommée) jouent un tour au stylet et disent "
-                             "ce qui s'est passé ; en combat, `state` donne les PV et PP du moment. La première ligne de "
+                             "ce qui s'est passé ; en combat, `state` donne les PV et PP du moment et le "
+                             "dernier objet utilisé avec ses touches : pour reprendre le même objet (une Potion de plus, "
+                             "la même Ball), touche cette barre en bas du SAC plutôt que de rouvrir la poche (`catch` "
+                             "le fait seul). La première ligne de "
                              "`state` nomme le lieu (« Route 29, carte 33 »)"),
         }
     if not ds:
@@ -514,6 +527,75 @@ def exp_note(name, g):
                 "Granite (Granite Cave) de Myokara (Dewford). " + held)
     guide = " (voir aussi guide.md)" if name == "ultraviolet" else ""
     return f"Le **Multi Exp** (MULTI EXP / EXP. SHARE) : {route15}{guide}. " + held
+
+
+# a team strategy (Gen 3 to 5): `./g fiche` and the ENEMY line's EVs give the facts, this what to do with them. {...}:
+# TEAM_WORDS' differences between the generations and games.
+TEAM_NOTE = """
+## Stratégie d'équipe (IV, EV, natures, talents)
+`./g fiche` lit en mémoire, pour toute l'équipe (`./g fiche 2` : le 2e seul) : stats, IV, EV et leur total, nature,
+talent, type / catégorie / puissance des attaques. `./g fiche boite [n]` : une boîte du PC, une ligne par Pokémon ;
+`./g fiche boite <espèce>` : tous tes exemplaires d'une espèce, à comparer. En combat, `ENEMY … EV : +2 Vit` = ce que
+rapporte sa mise K.O. (rien à la Tour ni dans les installations de la Zone de Combat). Ces lectures sont longues : une fois au début, puis quand l'équipe change ou avant de décider.
+- **Plan d'équipe** : tiens dans memoire.md une section « Plan d'équipe », une ligne par Pokémon : rôle (attaquant
+  physique ou spécial, rapide ou non ; mur physique ou spécial ; soutien), nature et talent, les 2 stats où mettre ses EV,
+  ses 4 attaques visées, son objet. Six rôles qui se complètent, pas six attaquants du même genre. Pars des Pokémon que tu as :
+  le rôle suit leurs stats, leur nature et leurs IV, pas l'inverse. L'histoire avance d'abord : le plan guide tes choix, il
+  n'arrête pas la partie.
+- **Attaques** : {category} Un attaquant physique garde des attaques physiques, un spécial des spéciales ; une
+  attaque de son type vaut ×1,5.
+- **Nature** : +10 % à une stat, −10 % à une autre (`fiche` le dit), fixe. Bonne : elle monte la stat principale du rôle
+  ou baisse l'attaque qu'il n'utilise pas. Mauvaise : elle baisse sa stat principale.{synchro}
+- **IV** (0 à 31, fixes) : au niveau 100, 1 IV = 1 point. Ils départagent deux exemplaires, ils ne justifient pas de
+  jeter un Pokémon qui gagne ses combats. À regarder sur les 2 ou 3 stats du rôle : 20 et plus = bon, moins de 10 = faible.
+- **EV** : 255 au plus par stat, 510 en tout ; 4 EV = 1 point au niveau 100, donc vise 252 dans une stat, 252 dans une
+  autre, 4 ailleurs. Attaquant : son attaque + Vitesse ; mur : PV + une défense. Chaque Pokémon qui a combattu
+  reçoit **tous** les EV de l'adversaire, le porteur du Multi Exp aussi. {when}
+  - Pendant l'histoire : pas de séance d'EV. À choix égal, combats ce qui donne les EV du plan ; donne les vitamines à qui
+    en a l'usage (PV Plus = PV, Protéine = Atq, Fer = Déf, Calcium = AtqS, Zinc = DéfS, Carbone = Vit : +10 EV, sans
+    effet dès 100 EV dans la stat, donc à donner **avant** les combats). N'en achète pas au détriment des Balls et des soins.
+  - Après la Ligue (pour préparer la Zone de Combat, les revanches) : des séances d'EV, une stat à la fois, sur une espèce faible et fréquente
+    qui ne donne que cette stat ; `./g fiche k` au début et à la fin de la séance, pas à chaque combat ; note le total dans memoire.md. La
+    limite de 2 étapes d'entraînement sur place ne vaut pas pour elles.
+  - {tools}
+  - **Pokérus** (`fiche` le dit) : EV doublés, même une fois guéri. Il passe aux voisins dans l'équipe après un combat : mets
+    un porteur encore malade à côté des autres, et garde-en un malade dans une boîte (il n'y guérit pas).
+  - EV mal placés, total plein : {berries}
+- **Meilleur exemplaire** (seule exception à « pas de doublon ») : seulement pour une espèce sauvage **du plan**, facile à
+  trouver, dont l'exemplaire a une mauvaise nature ou moins de 10 IV dans la stat principale de son rôle, et avant d'y avoir mis
+  vitamines ou EV. Au plus 5 captures, avec des Balls bon marché et en gardant 10 Balls ; compare avec `./g fiche boite <espèce>`,
+  garde le meilleur, arrête-toi dès qu'un est correct. Jamais pour un légendaire, un chromatique ou un cadeau : ils se gardent tels quels.
+"""
+CATEGORY_BY_TYPE = ("dans ce jeu la catégorie dépend du **type** : Normal, Combat, Vol, Poison, Sol, Roche, Insecte, Spectre et "
+                    "Acier frappent avec Atq ; Feu, Eau, Plante, Électrik, Psy, Glace, Dragon et Ténèbres avec AtqS.")
+CATEGORY_BY_MOVE = "chaque attaque est physique (Atq contre Déf) ou spéciale (AtqS contre DéfS), quel que soit son type : `fiche` le dit."
+REUSED_MACHINES = " Ici les CT resservent sans limite : la règle « une seule fois » plus haut ne vaut pas dans ce jeu."
+EV_BERRIES = ("les baies Grena (PV), Alga (Atq), Qualot (Déf), Lonme (AtqS), Résin (DéfS) et Tamato (Vit) en "
+              "retirent dans leur stat.")
+NO_EV_BERRIES = "rien ne les retire dans ce jeu : ne les gaspille pas sur un Pokémon du plan."
+SYNCHRO = (" Un Pokémon au talent Synchro **en tête** (même K.O.) donne sa nature à un sauvage sur deux.")
+MACHO = "**Bracelet Macho** (BRAC. MACHO) tenu : EV doublés, Vitesse divisée par 2 tant qu'il est tenu."
+POWER_ITEMS = (" Objets **Pouvoir** (contre des Points de Combat), tenus : +4 EV par combat dans leur stat, en plus de "
+               "ceux de l'adversaire et même s'il n'en donne pas (Poids = PV, Poignet = Atq, Ceinture = Déf, Lentille = "
+               "AtqS, Bandeau = DéfS, Chaîne = Vit), Vitesse divisée par 2 aussi.")
+WINGS = " Les **Ailes** (Santé, Force, Armure, Esprit, Mental, Sprint) donnent +1 EV chacune, sans la limite des 100."
+LATE_STATS = "Les stats ne montent qu'au passage de niveau suivant ; un Pokémon de niveau 100 ne gagne plus d'EV."
+
+
+def team_note(name, g):
+    """The template's section on the team strategy: Gen 3 to 5, "" in the other games (Gen 1 / 2 have no EV total, no
+    nature; Mystery Dungeon has nothing of it)."""
+    if g["gen"] not in (3, 4, 5) or g.get("header") in MYSTERY_DUNGEON:
+        return ""
+    three, five, emerald = g["gen"] == 3, g["gen"] == 5, g.get("game3") == "emerald"
+    where = {"rs": " La famille Stratège (Route 111) le donne.", "emerald": " La famille Stratège (Route 111) le donne.",
+             "frlg": " Il est caché dans l'Arène de Jadielle, à la place de Giovanni une fois battu."}.get(g.get("game3"), "")
+    return TEAM_NOTE.format(
+        category=(CATEGORY_BY_TYPE if three else CATEGORY_BY_MOVE) + (REUSED_MACHINES if five else ""),
+        synchro=SYNCHRO if emerald or not three else "",
+        when="" if five else LATE_STATS,
+        tools=MACHO + where + ("" if three else POWER_ITEMS) + (WINGS if five else ""),
+        berries=EV_BERRIES if emerald or not three else NO_EV_BERRIES)
 
 
 def games_menu():

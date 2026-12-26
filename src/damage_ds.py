@@ -47,16 +47,43 @@ def move_table(name, family):
 def rom_moves(rom, family):
     """move_table's reading of an open ROM: the table from the first of the family's archives that holds it (its
     files of the right size); [] when none does."""
+    files = move_files(rom, family)
+    if family == "bw":
+        return [(f[3], TYPES5[f[0]] if f[0] < len(TYPES5) else "?",
+                 ("status", "physical", "special")[f[2]] if f[2] < 3 else "status", max(f[7] >> 4, 1)) for f in files]
+    return [(f[3], TYPES4[f[4]] if f[4] < len(TYPES4) else "?",
+             ("physical", "special", "status")[f[2]] if f[2] < 3 else "status", 1) for f in files]
+
+
+def move_files(rom, family):
+    """The moves' files (one per move number) of the first of the family's archives that holds them; [] if none."""
     for path in MOVE_FILES[family]:
         files = rom4.narc(rom.file(path) or b"")
         if family == "bw" and len(files) > 500 and len(files[33]) >= 8:
-            return [(f[3], TYPES5[f[0]] if f[0] < len(TYPES5) else "?",
-                     ("status", "physical", "special")[f[2]] if f[2] < 3 else "status", max(f[7] >> 4, 1))
-                    for f in files]
+            return files
         if family != "bw" and len(files) > 400 and len(files[33]) == 16:
-            return [(f[3], TYPES4[f[4]] if f[4] < len(TYPES4) else "?",
-                     ("physical", "special", "status")[f[2]] if f[2] < 3 else "status", 1) for f in files]
+            return files
     return []
+
+
+_basics = {}
+
+
+def move_basics(name, family):
+    """[(power, type, accuracy, base PP)] by move number, from the ROM's table (the window's move lines: the moves
+    of Gen 4 and 5 are not in the Gen 3 table); [] when not found. family: ram4's, "bw" for all of Gen 5."""
+    if name not in _basics:
+        out = []
+        try:
+            five = family == "bw"
+            for f in move_files(rom4.Rom(games.rom_path(name)), family):
+                t = f[0] if five else f[4]
+                out.append((f[3], (TYPES5 if five else TYPES4)[t] if t < len(TYPES5 if five else TYPES4) else "?",
+                            f[4 if five else 5] % 101, f[5 if five else 6]))   # (never misses: Gen 4 0, Gen 5 101)
+        except Exception:  # noqa: BLE001  (no ROM, an odd one: the lines stay without them)
+            out = []
+        _basics[name] = out
+    return _basics[name]
 
 
 # moves by number (the same in Gen 4 and 5)

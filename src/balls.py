@@ -727,6 +727,86 @@ def battle_system4(r):
     return None
 
 
+# the battle bag's « Dernier objet utilisé » bar (pokeplatinum BattleSystem bagCursor +0x5C, just after the bag;
+# BagCursor: the field's part, scroll[8] index[8] pocket u16 and padding, 0x14 bytes, then the battle's: scroll[5]
+# index[5], lastUsedItem u16 +0x1E, lastUsedCategory u16 +0x20 (0 HP / PP, 1 status, 2 balls, 3 battle items),
+# currPocket +0x22). Found on the French Platinum (an Hyper Ball, then a Potion); the same layout taken for the
+# other Gen 4 games, checked by the item being in the battle's bag. A touch on the bar opens the item's page, its
+# USE button at the same place.
+BS_CURSOR, CUR_LAST, CUR_LAST_POCKET = 0x5C, 0x1E, 0x20
+LAST_ITEM = (104, 172)
+
+
+def last_item4(r):
+    """Gen 4, in a battle: the item number the battle bag's last-used bar holds (still in the battle's bag), None
+    when there is none or it is not read."""
+    from ds_layouts import POCKETS4
+    from ram4 import RAM0
+    try:
+        bs = battle_system4(r)
+        cur = r.u32(bs + BS_CURSOR) if bs else 0
+        if not r.is_ptr(cur):
+            return None
+        mem = r.ram()
+        item, pocket = (int(v) for v in mem[cur - RAM0 + CUR_LAST:cur - RAM0 + CUR_LAST + 4].view("<u2"))
+        if not 0 < item < 600 or pocket > 3:
+            return None
+        bag = r.u32(bs + BS_BAG)
+        slots = sum(size for _, size in POCKETS4["hgss" if r.family == "hgss" else "dpt"])
+        v = mem[bag - RAM0:bag - RAM0 + 4 * slots].view("<u2").reshape(-1, 2)
+        return item if any(int(i) == item and 0 < int(q) < 1000 for i, q in v) else None
+    except Exception:  # noqa: BLE001  (memory being rewritten, no battle)
+        return None
+
+
+# Gen 5: the same bar, its item in the heap block tagged "myitem_savedata.c" (the bag's cursor, allocated for the
+# whole game: "DU" at the tag - 0x14, the data at the tag + 0x18): lastUsedItem u16 data +0x28, its battle pocket
+# +0x2A (0 HP / PP, 1 status, 2 balls, 3 battle items), the index in that pocket +0x20. Found on English White
+# (an Oran Berry, then Fresh Water; the item written there shows on the bar); Black 2 assumed the same, untested.
+CURSOR_TAG5 = b"myitem_savedata.c\0"
+CUR5_LAST = 0x18 + 0x28   # (from the tag)
+
+
+def last_item5(r):
+    """Gen 5: the item number of the battle bag's last-used bar (still in the bag), None when there is none or it is
+    not read. The block's place is kept; the memory is looked through again when it moved."""
+    tag = CURSOR_TAG5
+    try:
+        mem = r.ram()
+        at = getattr(r, "_cursor5", None)
+        if at is None or mem[at:at + len(tag)].tobytes() != tag:
+            raw = mem.tobytes()
+            at = raw.find(tag)
+            while at >= 0 and raw[at - 0x14:at - 0x12] != b"DU":
+                at = raw.find(tag, at + 1)
+            if at < 0:
+                return None
+            r._cursor5 = at
+        item, pocket = (int(v) for v in mem[at + CUR5_LAST:at + CUR5_LAST + 4].view("<u2"))
+        if not 0 < item < 700 or pocket > 3:
+            return None
+        bag = r.save_at() + r.save5.offset("bag")
+        for _, off, slots in r.POCKETS:
+            v = mem[bag + off:bag + off + 4 * slots].view("<u2").reshape(-1, 2)
+            if any(int(i) == item and 0 < int(q) < 1000 for i, q in v):
+                return item
+        return None
+    except Exception:  # noqa: BLE001  (memory being rewritten, no team yet)
+        return None
+
+
+def last_item(r):
+    """The battle bag's last-used item (Gen 4 / 5), None."""
+    return last_item4(r) if hasattr(r, "battle_at") else last_item5(r)
+
+
+def last_note(r):
+    """`state`'s battle line about the last-used bar ("" when there is none)."""
+    item = last_item(r)
+    return (f" ; dernier objet utilisé : {r.name_of('items', item)} (pour le reprendre : SAC touch 40 170, la barre "
+            "du bas touch 104 172, puis UTILIS. touch 104 174)") if item else ""
+
+
 def balls_at4(r):
     """Offset in RAM of the Balls pocket of the bag the battle uses (the save's own when the battle's is not
     found), and its slots."""

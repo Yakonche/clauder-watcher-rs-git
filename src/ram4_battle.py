@@ -596,6 +596,8 @@ class Gen4Battle:
         # (either number: the save's, or the leading Pokémon's own as before, should the save's be read wrong)
         own = {n for n in (tid, mine["ot"] if mine else None) if n is not None}
         self.battle_kind = 1 if not foe or not own or foe["ot"] in own else 2
+        for mon in foes:   # (the opponent's moves: the window's card only, games.hide_foes keeps them from the agent)
+            mon["moves"] = [self.move_of(mid, pp) for mid, pp in zip(mon["move_ids"], mon["pp"]) if mid]
         for mon in foes + mons:
             mon.pop("move_ids", None)
             mon.pop("pp", None)

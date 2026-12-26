@@ -897,14 +897,18 @@ def catch(g, ball=""):
             return "catch: les Balls de ce combat ne sont pas lues : rien n'a été lancé, regarde l'image"
         tap(g, BAG if special == "contest" else FIGHT, 60)
     else:
-        for at in (BAG, BALLS):  # (each screen slides in: about 2 s)
-            tap(g, at, 150)
-        slot = ball_slot(g, row["id"], [i for i, _, _ in got["facts"]["balls"]]) if row else 0
-        if slot is None:
-            for _ in range(2):
-                tap(g, BAG_BACK, 90)
-            return f"catch: {row['name']} pas trouvée dans le sac du combat : regarde l'image (./g state)"
-        tap(g, BALL_SLOTS[slot], 150)
+        last = ballmath.last_item(r) if row else None   # (the bag's « Dernier objet utilisé » bar)
+        tap(g, BAG, 150)   # (each screen slides in: about 2 s)
+        if row and last == row["id"]:   # (the same ball as the last throw: its bar opens its page, USE at the same place)
+            tap(g, ballmath.LAST_ITEM, 150)
+        else:
+            tap(g, BALLS, 150)
+            slot = ball_slot(g, row["id"], [i for i, _, _ in got["facts"]["balls"]]) if row else 0
+            if slot is None:
+                for _ in range(2):
+                    tap(g, BAG_BACK, 90)
+                return f"catch: {row['name']} pas trouvée dans le sac du combat : regarde l'image (./g state)"
+            tap(g, BALL_SLOTS[slot], 150)
         tap(g, USE, 60)
     if battle_menu(g):
         return "catch: la Ball n'est pas partie (le sac ne s'est pas ouvert comme prévu : regarde l'image)"

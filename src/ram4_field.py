@@ -5,6 +5,7 @@ import time
 
 import numpy as np
 
+import ds_photo
 import games
 import rom4
 from ds_common import RAM0, RAM_LEN
@@ -593,6 +594,7 @@ class Gen4Field:
         if not grid or me is None:
             return None
         m, doors, land = self.map_id(), self.warp_tiles(), []
+        grid = self.no_filler(grid, m)
 
         def dest(x, z):
             if not land:
@@ -603,4 +605,39 @@ class Gen4Field:
                 return "scène du jeu" if doors and (x, z) in doors[1] else "lieu inconnu"
             # (HeartGold's 0xFFF: back to the map the player came from, seen on a Goldenrod house's mat)
             return self.place(d) or ("sortie (carte précédente)" if d >= 0xFFF else f"carte {d}")
-        return ds_full_map(self, m, grid, me, self.map_objects(), dest, self.exits(m, *me), self.zone_space(m))
+        objects = self.map_objects()
+        return ds_full_map(self, m, grid, me, objects, dest, self.exits(m, *me), self.zone_space(m),
+                           self.photo(m, me, objects))
+
+    def no_filler(self, grid, m):
+        """grid without the overworld's filler pieces: the cells of matrix 0 that name no map (0) are loaded like
+        the others, all blocked tiles of kind 0, and the game draws sea or land there (beside Route 223, x 800..831,
+        a band of "obstacle" on the minimap); the window shows them as off the map."""
+        at = self.headers()
+        if not at or not isinstance(m, int) or not 0 <= m < 1024:
+            return grid
+        if self.map_header.get(self.ram(), "map_matrix", at + self.H_SIZE * m):
+            return grid
+        got, (_, width, offx, offz) = self.matrix_maps(0), self.land()
+        if not got or got[0] != width:
+            return grid
+        ids = got[2]
+
+        def real(x, z):
+            k = ((z - offz) // 32) * width + (x - offx) // 32
+            return not 0 <= k < len(ids) or ids[k] != 0
+        return {p: c for p, c in grid.items() if real(*p)}
+
+    def photo(self, m, me, objects):
+        """The real colours of the map's tiles seen so far on the top screen (ds_photo), a photo taken now when it
+        can be: {(x, z): 0xRRGGBB}; {} for a game whose camera is not known."""
+        at = self.headers()
+        if self.family not in ds_photo.FAMILIES or not at or not isinstance(m, int) or not 0 <= m < 1024:
+            return {}
+        mx = self.map_header.get(self.ram(), "map_matrix", at + self.H_SIZE * m)
+        key = f"m{mx}" if mx == 0 else f"m{mx}-{m}"   # (the overworld's maps share matrix 0's coordinates)
+        try:
+            ph = ds_photo.photograph(self, key, [(o["x"], o["y"]) for o in objects], me)
+        except Exception:  # noqa: BLE001  (a photo must never lose the map)
+            return {}
+        return ph.colours(key)

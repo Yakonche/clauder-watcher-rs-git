@@ -229,7 +229,7 @@ pub struct App {
     /// the game screen alone, as big as the window holds it (Maj+F11, Échap)
     solo: bool,
     /// where the game screen is drawn in its column (the "seul" view grows from there and shrinks back to it)
-    screen_at: Option<Rect>,
+    screen_at: Option<Vec<Rect>>,
     /// test (OPEN=size-grand / size-seul / size-normal): that size picked 3 s after the start, the move slowed down
     size_test: Option<(Instant, String)>,
     /// the controller settings (auto-resume timer)
