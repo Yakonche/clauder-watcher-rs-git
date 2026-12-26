@@ -120,6 +120,7 @@ impl App {
                     *f = out.due(i, now, self.refresh);
                 }
             }
+            self.bars = out.bars(now);
             out.count
         };
         for (i, r) in fresh.into_iter().enumerate() {

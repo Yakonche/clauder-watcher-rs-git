@@ -217,7 +217,10 @@ def nds_notes(g):
             "grid_note": ("**Nintendo DS, lu en mémoire.** `./g state` donne le numéro de la carte, ta case (x vers "
                           "l'est, y vers le sud), ta direction, l'équipe, le sac, la grille des cases autour de toi (`#` "
                           "mur, `.` libre, `\"` hautes herbes, `~` eau, `D` porte ou escalier, `N` personnage, `< > ^ v` "
-                          "rebord à sauter dans ce sens, `?` pas chargé) et, sous `screen:`, le texte que le jeu vient "
+                          "rebord à sauter dans ce sens, `?` pas chargé"
+                          + (" ; au Grand Marais `,` boue, `:` boue profonde où l'on s'enlise, `%` hautes herbes dans la "
+                             "boue profonde : les sauvages n'attaquent que dans `\"` et `%`" if g["gen"] == 4 else "")
+                          + ") et, sous `screen:`, le texte que le jeu vient "
                           "d'afficher. La ligne `menu:` signale un choix à l'écran (" + yes_w + " / " + no_w + "...) ou une scène en cours. "
                           + ("Les menus lus en mémoire y sont nommés, avec la place du curseur (`cursor 2/5 = ...`) : "
                              "start_menu (menu X), yes_no, shop (ACHETER / VENDRE / QUITTER), shop_buy (articles et prix "

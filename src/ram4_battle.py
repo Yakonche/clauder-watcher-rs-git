@@ -7,8 +7,9 @@ import numpy as np
 import ram
 import shiny
 from ds_common import crypt, decode, MON, PARTY_AT, RAM0, RAM_LEN
-from ds_layouts import (BATTLE_CONTEXT, BATTLE_MON, BOX_POKEMON, DEX_MAGIC, PARTY, PARTY_POKEMON, POKEDEX4,
-                        TRAINER_INFO)
+from ds_layouts import (BATTLE_CONTEXT, BATTLE_MON, BATTLE_SYSTEM4, BOX_POKEMON, DEX_MAGIC, HEALTH_BOX4, HEALTH_BOX_HP,
+                        HEALTH_BOX_UNSET, PARTY, PARTY_POKEMON, POKEDEX4, TRAINER_INFO)
+from reader import gauge_hp
 
 
 class Gen4Battle:
@@ -22,7 +23,7 @@ class Gen4Battle:
     # its way), 3-4 the list of moves, 5-6 the target question (double battles), 7-8 the bag, 9-10 the team, 11-12
     # running away, 0x0D-0x0E chosen (or not the player's to play), 0 not asked yet. D/P: one less from the list of
     # moves on (2-3 the moves, 4-5 the target, 6-7 the bag, 0x0D chosen)
-    BM, BM_LEVEL = BATTLE_MON.size, BATTLE_MON.offset("level")
+    BM, BM_LEVEL, BM_MAX = BATTLE_MON.size, BATTLE_MON.offset("level"), BATTLE_MON.offset("max_hp")
     BM_CTX = BATTLE_CONTEXT.offset("battle_mons")
     BM_SLOT = BM_CTX - BATTLE_CONTEXT.offset("selected_party_slot")
     BM_ORDER = BATTLE_CONTEXT.offset("party_order") - BM_CTX
@@ -619,6 +620,63 @@ class Gen4Battle:
                     return at - 12
                 at = raw.find(moves, at + 2)
         return None
+
+    # the battle's HP bars: a hit moves the bar first, the table's HP drops about 6 frames after it has arrived: the bar
+    # is read in the place's health box (HEALTH_BOX4), found by pointers alone from the battle system battle_copy found
+    BOX_AT = 0x28                  # (where the health box is in a place's BattlerData: Pt, HG/SS)
+    BOX_SPAN = range(0, 0x200, 4)  # (looked for there should another game have it elsewhere)
+
+    def health_box(self, w, data, system, place):
+        """The offset of a place's health box in its BattlerData (offset `data`): it points back to the battle system
+        (its address) and names its place; None."""
+        def ok(at):
+            return int(w[(at + 0x0C) // 4]) == system and int(w[(at + 0x24) // 4]) & 0xFF == place
+        if ok(data + self.BOX_AT):
+            return data + self.BOX_AT
+        k = next((k for k in self.BOX_SPAN if ok(data + k)), None)
+        if k is not None:
+            self.BOX_AT = k
+            return data + k
+        return None
+
+    @staticmethod
+    def box_hp(box):
+        """The HP a health box (HEALTH_BOX4's fields) shows. hp_temp is 0 once the bar has arrived: on a K.O. it is
+        also the bar's last step."""
+        now = box["hp_temp"]
+        if box["state"] == 1 and now != HEALTH_BOX_UNSET and (now or box["command"] == HEALTH_BOX_HP):
+            return gauge_hp(now, box["max_hp"])
+        return min(max(box["cur_hp"], 0), box["max_hp"])
+
+    def hp_bars(self):
+        """The HP the battle's bars show at this frame: [("player", party slot, HP), ("enemy", index in `enemies`,
+        HP)...], [] outside battles (a partner's Pokémon left out). Never raises."""
+        try:
+            return self._hp_bars()
+        except Exception:  # noqa: BLE001  (called at every frame: never in the way of the game)
+            return []
+
+    def _hp_bars(self):
+        h, table = getattr(self, "copy_sys", None), self.battle_at   # (h: the system's pointer to the context)
+        if table is None or h is None:
+            return []
+        mem = self.ram()
+        w = mem.view("<u4")
+        if int(w[h // 4]) != RAM0 + table - self.BM_CTX:   # (another battle's)
+            return []
+        kind, out, foes = int(w[h // 4 - 1]), [], 0   # (kind: the battle's type)
+        for place, p in enumerate(w[h // 4 + 1:h // 4 + 5].tolist()):
+            mon = table + self.BM * place
+            top = int(w[(mon + self.BM_MAX) // 4])
+            if not top or not self.is_ptr(p) or place == 2 and kind & 8:   # (8: that place is a partner's)
+                continue
+            foes += place & 1
+            at = self.health_box(w, p - RAM0, RAM0 + h - BATTLE_SYSTEM4.offset("battle_ctx"), place)
+            box = at is not None and HEALTH_BOX4.read(mem[at:at + HEALTH_BOX4.size].tobytes())
+            if box and box["max_hp"] == top:   # (else the next Pokémon, its box not there yet)
+                out.append(("enemy", foes - 1, self.box_hp(box)) if place & 1 else
+                           ("player", box["party_slot"], self.box_hp(box)))
+        return out
 
     def in_battle(self):
         return getattr(self, "battle_kind", 1) if self.battle_at is not None else 0

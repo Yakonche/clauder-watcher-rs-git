@@ -27,6 +27,7 @@ import boxes
 import emu
 import fiche
 import games
+import ground_items
 import icons
 import ds_photo
 import journal
@@ -38,6 +39,7 @@ import pokedex
 import ram4
 import ram5
 import ram_pmd
+import surprise
 from opreg import CMD, DASH, GAME
 from game_battle import BattleMixin
 from game_fly import FlyMixin
@@ -155,6 +157,7 @@ class Game(PeekMixin, StatesMixin, TextMixin, BattleMixin, MapMixin, FlyMixin):
         self.pad = deque()           # controller states to apply, one per frame at least (a quick tap stays a tap)
         self.pad_held = set()        # buttons the owner's controller holds now
         self.pad_lock = False        # the owner plays: agent commands are refused until the dashboard releases it
+        self.ears = None             # a press sequence listens for messages nobody asked for (surprise.Ears)
         self.abort = ""              # stop the running command at the next frame (the reason, for the agent)
         self.frames = 0
         self.palette = self.saved_palette()
@@ -229,7 +232,19 @@ class Game(PeekMixin, StatesMixin, TextMixin, BattleMixin, MapMixin, FlyMixin):
             region[visible] = GBC_OBJ[(attr >> 4) & 1][expected[sub][visible]]
         return out
 
+    def publish_bars(self):
+        """The HP the game's own bars show in this picture, for the window's cards."""
+        try:
+            bars = self.r.hp_bars()[:games.BARS_MAX] if hasattr(self.r, "hp_bars") else []
+            raw = b"".join(games.BAR.pack(1 if side == "player" else 2, place, max(0, min(hp, 0xFFFF)))
+                           for side, place, hp in bars)
+        except Exception:  # noqa: BLE001  (memory being rewritten, a screen it does not know: none)
+            raw = b""
+        self.shm.seek(games.FRAME_BARS)
+        self.shm.write(raw.ljust(games.BAR.size * games.BARS_MAX, b"\0"))
+
     def publish(self):
+        self.publish_bars()
         if self.nds and self.emu.gl and self.emu.scale > 1:   # (its 3D graphics as large as the window shows them)
             up = self.emu.gl.read_into(self.shm, FRAME_HEADER.size)
             if up is not None:
@@ -268,6 +283,8 @@ class Game(PeekMixin, StatesMixin, TextMixin, BattleMixin, MapMixin, FlyMixin):
                 self.journal.reloaded(self.emu)
         if self.frames % PUBLISH_EVERY == 0:
             self.publish()
+        if self.ears and self.frames % surprise.EVERY == 0:
+            self.ears.look()
         if self.pace:
             self.next_t += 1 / (games.GB_FPS * self.pace)
             delay = self.next_t - time.perf_counter()
@@ -356,12 +373,22 @@ class Game(PeekMixin, StatesMixin, TextMixin, BattleMixin, MapMixin, FlyMixin):
             tmp.unlink(missing_ok=True)
         self.publish()
 
-    @GAME.op("press", args=lambda c: (c["seq"],), quiet=True)
+    @GAME.op("press", args=lambda c: (c["seq"],))   # (its answer: a message that came meanwhile)
     def run_seq(self, seq):
         """seq: tokens like 'a', 'up*3', 'wait60', 'hold:right:40', 'down+start', 'touch:120,80:6' (DS), 'reset'
         (GB / GBC: power off and on at that frame, the cartridge's save kept)."""
+        self.ears = surprise.Ears(self) if not self.blind else None
+        try:
+            self.run_tokens(seq)
+            return self.ears.end("") if self.ears else ""
+        finally:
+            self.ears = None
+
+    def run_tokens(self, seq):
         for tok in seq.split():
             tok = tok.lower()
+            if self.ears:
+                self.ears.key(tok.removeprefix("hold:").split(":")[0].split("*")[0].split("+")[0])
             if tok == "reset":
                 self.reset_console()
                 continue
@@ -597,7 +624,7 @@ class Game(PeekMixin, StatesMixin, TextMixin, BattleMixin, MapMixin, FlyMixin):
         if op == "catch" or "ball" in json.dumps(cmd, ensure_ascii=False).lower():
             self.catching = True   # (the window's balls table: from now until this wild battle ends, game_peek)
         try:
-            msg = self.agent_op(op, cmd)
+            msg = ground_items.note(self, op, surprise.quote(self, op, self.agent_op(op, cmd)))
         except Interrupted as why:  # the owner took over: let go of the command's buttons, keep the controller's
             for b in self.emu.buttons:
                 if b not in self.pad_held:

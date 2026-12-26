@@ -78,6 +78,7 @@ class GameReader:
         "menu": ("", "the menu open now"),
         "menu_lines": ([], "the lines of the menus on screen (Mystery Dungeon)"),
         "look_texts": (None, "looks at what the game said since the last look"),
+        "repel_steps": (None, "the steps the Repel in use still has (0: none; None: not known now)"),
         "owned": (NotAvailable, "whether the Pokédex has this species caught"),
         "pokedex": (None, "the Pokédex's seen / caught lists"),
         "boxes": (None, "the PC's boxes"),
@@ -88,6 +89,7 @@ class GameReader:
         "item_slug": (NotAvailable, "an item's icon name (Mystery Dungeon)"),
         "pockets": (NotAvailable, "the bag's pockets (else one pocket of everything)"),
         "tm_label": (NotAvailable, "a TM's label with its move"),
+        "hp_bars": ([], "the HP the battle's bars show at this frame: [(side, place, HP)] (see mark_hp_shown)"),
         "max_damage": (None, "the most HP a move can take from the wild foe (the never-caught guard)"),
         "event_state": (None, "an event's state: True unlocked, False not, None not read"),
         "event_unlock": (NotAvailable, "unlocks an event (`event` command)"),
@@ -164,6 +166,27 @@ class GameReader:
 
 
 # --- shared helpers ---------------------------------------------------------------------------------------------
+# A battle's HP bars from Gen 3 on (pokeemerald CalcNewBarValue, pokeplatinum's HealthBox gauge, the same in Gen 5): the
+# box holds the HP the bar left from, what the hit takes (negative: healed) and the value drawn now, which goes 1 HP a
+# step; under 48 HP at full health (the bar's pixels) it is a 24.8 fixed-point number, going 1 pixel a step.
+GAUGE_PIXELS = 48
+
+
+def gauge_hp(value, max_hp):
+    """The HP a moving bar draws, from its running value (what the box's number prints)."""
+    return min(max(value >> 8 if max_hp < GAUGE_PIXELS else value, 0), max_hp)
+
+
+def mark_hp_shown(st, bars):
+    """`hp_shown` on read_state's Pokémon from a reader's hp_bars(): [(side, place, HP shown)], side "player" (place:
+    the card's `slot`) or "enemy" (place: its index in `enemies`)."""
+    mons = {("player", m.get("slot")): m for m in st.get("party") or []}
+    mons.update({("enemy", k): m for k, m in enumerate(st.get("enemies") or [])})
+    for side, place, hp in bars:
+        if (side, place) in mons:
+            mons[side, place]["hp_shown"] = hp
+
+
 KANTO_BADGES = ["Boulder", "Cascade", "Thunder", "Rainbow", "Soul", "Marsh", "Volcano", "Earth"]
 
 

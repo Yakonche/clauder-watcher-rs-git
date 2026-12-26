@@ -44,7 +44,9 @@ from ds_common import (COUNT_AT, form_of, gender_of, genes_of, PARTY_AT, party_v
 from ds_boxes import GROWTH_AT, personal_files, traits
 from ds_layouts import (BATTLE_MOVE5, BATTLE_PARTY5, BATTLE_POKEMON5, BATTLE_SETUP5, BOX5, BOX_ARGS5,
                         BOX_ARGS5_POINTED, BOX_NAME, CURSOR5, CURSOR_PLACE, DEX_MAGIC, ENCOUNT5, MAP_OBJECT5, PARTY,
-                        PERSONAL, PLAY_TIME, PLIST5, PLIST_ASKED5, PLIST_CARD5, POCKETS5, POKEMON_SIZE, ROAMER5, SAVE5)
+                        GAUGE5, GAUGE5_UNSET, GAUGES5, GAUGES5_AT, PERSONAL, PLAY_TIME, PLIST5, PLIST_ASKED5,
+                        PLIST_CARD5, POCKETS5, POKEMON_SIZE, REPEL5, ROAMER5, SAVE5)
+from reader import gauge_hp, mark_hp_shown
 from rom4 import INSERT as rom4_insert
 
 MON = POKEMON_SIZE[5]   # 220 bytes
@@ -423,6 +425,19 @@ class Gen5Reader(MainSeriesDS):
         mem[at:at + 4] = np.frombuffer(struct.pack("<I", want), np.uint8)
         return ""
 
+    # --- the Repel --------------------------------------------------------------------------------------------------
+    def repel_steps(self):
+        """The steps the Repel in use still has (0: none), None with no save loaded (the Encount block,
+        ds_layouts.REPEL5: one less a step, the message at 0; another Repel is refused until then)."""
+        try:
+            if not self.held(self.party_at):
+                return None
+            at = self.save_at() + self.save5.offset("encount") + REPEL5[self.family]
+            n = int(self.ram()[at]) if at >= 0 else None
+        except Exception:  # noqa: BLE001  (memory being rewritten: next look)
+            return None
+        return n if n is None or n <= 250 else None
+
     # --- the roaming legendaries ------------------------------------------------------------------------------------
     # Black / White: Tornadus (Black) or Thundurus (White), let loose by the Route 7 house's storm event. Two Roamer5
     # records in the save's Encount block (ds_layouts.ENCOUNT5: PKHeX's Encount5BW at block 56, 0x21B00; in RAM where
@@ -548,6 +563,7 @@ class Gen5Reader(MainSeriesDS):
             foes = [self.foe_by_at.get(h) or self.foe_entry(raw, h, *self.foe_ids(raw, h)) for h in field]
             self.foe_at = list(field)
         self.fighters = self.front_fighters(raw) if foes else {}
+        self.find_gauges(raw) if foes else None
         self.fight = (time.time(), mine, foes)
         # the opponents' whole parties in party order, a ball each ("ok" / "status" / "ko"); one not read this time
         # (its party copy being rewritten: it does not decode) keeps its last reading while the battle goes on
@@ -556,6 +572,60 @@ class Gen5Reader(MainSeriesDS):
         self.foe_hp = foe_hp if foes else {}
         self.foe_balls = [ram.ball_state(*foe_hp[k]) for k in sorted(foe_hp)]
         return mine, foes
+
+    # the battle's HP bars: the structures' HP drops at the hit, then the bar moves 1 HP (1 pixel under 48 HP) a frame:
+    # it is read in the battle's gauges (GAUGE5), found when `battle` looks at the memory, not at every frame
+    GAUGE_TAG = b"btlv_gauge.c\0"
+
+    def find_gauges(self, raw):
+        """Sets gauges_at: the offset of the gauges' heap block (its tag) in the main RAM raw, None; kept while the tag
+        is there."""
+        size = GAUGES5_AT + GAUGES5 * GAUGE5[self.family].size
+
+        def ok(at):   # (a live block, large enough for the eight gauges)
+            return raw[at - 0x14:at - 0x12] == b"DU" and int.from_bytes(raw[at - 0x10:at - 0x0C], "little") >= size
+        at = getattr(self, "gauges_at", None)
+        if at is None or raw[at:at + len(self.GAUGE_TAG)] != self.GAUGE_TAG or not ok(at):
+            at = raw.find(self.GAUGE_TAG)
+            while at >= 0 and not ok(at):
+                at = raw.find(self.GAUGE_TAG, at + 1)
+            self.gauges_at = at if at >= 0 else None
+
+    @staticmethod
+    def shown(g):
+        """The HP a gauge (GAUGE5's fields) shows."""
+        if g["flags"] & 1 and g["hp_temp"] != GAUGE5_UNSET:
+            return gauge_hp(g["hp_temp"], g["max_hp"])
+        return min(max(g["hp"], 0), g["max_hp"])
+
+    def hp_bars(self):
+        """The HP the battle's bars show at this frame: [("player", party slot, HP), ("enemy", index in `enemies`,
+        HP)...], [] outside battles. Who stands where is known from `battle`'s last look. Never raises."""
+        try:
+            return self._hp_bars()
+        except Exception:  # noqa: BLE001  (called at every frame: never in the way of the game)
+            return []
+
+    def _hp_bars(self):
+        at = getattr(self, "gauges_at", None)
+        if at is None or not self.fight[2]:
+            return []
+        mem = self.ram()
+        if mem[at:at + len(self.GAUGE_TAG)].tobytes() != self.GAUGE_TAG:   # (the battle is over)
+            return []
+        lay = GAUGE5[self.family]
+        at += 0x18 + GAUGES5_AT
+        raw = mem[at:at + GAUGES5 * lay.size].tobytes()
+        out, front, foes = [], getattr(self, "front_at", []), self.foe_at
+        for k in range(GAUGES5):
+            top = lay.get(raw, "max_hp", lay.size * k)
+            n = max(k // 2 - 1, 0)   # (0, 1: a single battle's; then 2 and 3, 4 and 5, 6 and 7)
+            at, who = (foes, n) if k & 1 else (front, self.fighters.get(2 * n))
+            if not top or n >= len(at) or who is None:
+                continue
+            if BATTLE_POKEMON5.get(mem, "max_hp", at[n]) == top:   # (else one just sent out, not looked at yet)
+                out.append(("enemy" if k & 1 else "player", who, self.shown(lay.read(raw, lay.size * k))))
+        return out
 
     def foe_moves(self, raw, h):
         """An opponent's moves with their PP now, from its battle structure at h (the window's card only:
@@ -713,6 +783,7 @@ class Gen5Reader(MainSeriesDS):
         front = self.front(raw)
         if not front or not self.held(self.party_at):
             return {}
+        self.front_at = front   # (hp_bars)
         out, count = {}, int(raw[self.party_at - 4])
         per = self.RULE_FIELD.get(self.rule, 1)
         if getattr(self, "partner_at", None):   # (a tag battle: the side's places shared with the partner)
@@ -1857,6 +1928,8 @@ class Gen5Reader(MainSeriesDS):
             st["roamers"] = self.roamers()
         except Exception:  # noqa: BLE001  (memory being rewritten: next look)
             st["roamers"] = []
+        if repel := self.repel_steps():
+            st["repel"] = repel
         try:
             st["bag"] = [it for _, items in self.pockets(moves=True) for it in items]
             mine, foes = self.battle()
@@ -1892,6 +1965,7 @@ class Gen5Reader(MainSeriesDS):
                       enemy=next((f for f in foes if f["hp"]), foes[0]),   # (a double battle: the first one still up)
                       menu="combat en cours (./g fight 1..4, ./g run, ou le stylet)" if self.battle_kind == 1 else
                       "combat de dresseur en cours (./g fight 1..4, ou le stylet ; ni fuite ni capture)")
+            mark_hp_shown(st, self.hp_bars())
             if self.battle_kind == 2 and getattr(self, "foe_balls", None):
                 st["foe_party"] = list(self.foe_balls)
             import balls

@@ -144,9 +144,13 @@ class TextMixin:
         rows = self.r.screen_text()
         if not (rows[12].startswith("┌") and rows[17].startswith("└")):
             return None
-        self.settle()
-        lines = self.box_lines12() or []
-        return quote_lines([ln for ln in lines if sum(ch.isalnum() for ch in ln) >= 2])
+        for _ in range(6):   # (Yellow, Green: the box opens empty, its letters come some frames later)
+            self.settle()
+            said = quote_lines([ln for ln in self.box_lines12() or [] if sum(ch.isalnum() for ch in ln) >= 2])
+            if said:
+                break
+            self.tick(4)
+        return said
 
     def advance_text12(self, n):
         """Press A through dialogue up to n times; stop at menus (cursor ▶) or when the box closes."""

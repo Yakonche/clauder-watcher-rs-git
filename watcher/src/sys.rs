@@ -250,7 +250,11 @@ unsafe impl Send for Frames {}
 const HEADER: usize = 12; // counter u32, game frames u32, width u16, height u16
 /// A DS's 3D graphics, at most this many times the console's size (the engine's games.HD_MAX).
 pub const HD_MAX: usize = 6;
-const SIZE: usize = HEADER + 256 * 384 * 3 * HD_MAX * HD_MAX; // the biggest picture: a DS's two screens, one over the other
+/// Where the HP the game's own bars show are: after the biggest picture (a DS's two screens, one over the other).
+const BARS: usize = HEADER + 256 * 384 * 3 * HD_MAX * HD_MAX;
+/// Bars at most (a triple battle), 4 bytes each: side u8 (0 none, 1 the player's, 2 the opponent's), place u8, HP u16.
+const BARS_MAX: usize = 6;
+const SIZE: usize = BARS + 4 * BARS_MAX;
 
 impl Frames {
     pub fn open() -> Option<Frames> {
@@ -277,13 +281,24 @@ impl Frames {
         let (w, ht) = (u16::from_le_bytes([h[8], h[9]]) as usize, u16::from_le_bytes([h[10], h[11]]) as usize);
         // (the height's high bit: the rows go from the bottom up, as the graphics card gives them)
         let (h_px, up) = (ht & 0x7fff, ht & 0x8000 != 0);
-        if counter == self.last || w == 0 || h_px == 0 || w * h_px * 3 > SIZE - HEADER {
+        if counter == self.last || w == 0 || h_px == 0 || w * h_px * 3 > BARS - HEADER {
             return None;
         }
         self.last = counter;
         let rgb = unsafe { std::slice::from_raw_parts(self.view.add(HEADER), w * h_px * 3) };
-        Some(Frame { count: u32::from_le_bytes([h[4], h[5], h[6], h[7]]), w, h: h_px, up, rgb })
+        let b = unsafe { std::slice::from_raw_parts(self.view.add(BARS), 4 * BARS_MAX) };
+        let bars = b.chunks_exact(4).filter(|b| b[0] > 0).map(|b| Bar { foe: b[0] == 2, place: b[1] as usize, hp: u16::from_le_bytes([b[2], b[3]]) }).collect();
+        Some(Frame { count: u32::from_le_bytes([h[4], h[5], h[6], h[7]]), w, h: h_px, bars, up, rgb })
     }
+}
+
+/// The HP one of the game's own bars shows in a picture (it drains some HP at a time): the opponent's Pokémon number
+/// `place` on the field, or the player's in that place of the team.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Bar {
+    pub foe: bool,
+    pub place: usize,
+    pub hp: u16,
 }
 
 /// A picture where the engine wrote it: to be used at once, the next one comes over it.
@@ -292,6 +307,7 @@ pub struct Frame<'a> {
     pub count: u32,
     pub w: usize,
     pub h: usize,
+    pub bars: Vec<Bar>,
     up: bool,
     rgb: &'a [u8],
 }

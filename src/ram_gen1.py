@@ -723,6 +723,14 @@ class Gen1Reader(Reader):
                         "nick": text_of(self.rds(self.nicks + i * self.name_len, self.name_len), self.chars)})
         return out
 
+    def repel_steps(self):
+        """The steps the Repel in use still has (0: none), None before a game is loaded. wRepelRemainingSteps: one byte
+        (100, 200 or 250 once used, one less a step or a turn on the spot, the message at 0). Only Gen 1 takes another
+        Repel meanwhile."""
+        if self.rd(self.s("wPlayerName")) in NAME_NOT_SET:
+            return None
+        return self.rd(self.s("wRepelRemainingSteps"))
+
     def read_state(self):
         mem, s = self.mem, self.s
         party = []
@@ -767,6 +775,8 @@ class Gen1Reader(Reader):
             "playtime": [mem[s("wPlayTimeHours")], mem[s("wPlayTimeMinutes")], mem[s("wPlayTimeSeconds")]],
             "league": mem[s("wNumHoFTeams")],  # Hall of Fame entries: the League beaten that many times
         }
+        if repel := self.repel_steps():
+            st["repel"] = repel
         if mem[self.battle]:
             e = self.read_struct(BATTLE_MON, self.enemy)   # (wEnemyMon)
             t1, t2 = TYPES.get(e["type1"], "?"), TYPES.get(e["type2"], "?")

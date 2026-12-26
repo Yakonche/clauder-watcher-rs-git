@@ -50,7 +50,20 @@ class Gen4Field:
         """A script or a scene runs (a dialogue, a character walking in): the player does not move. (Not a
         signboard's window: the player walks on and it closes.)"""
         f = self.field()
-        return bool(f and self.u32(f + self.F_TASK)) and self.signpost() is None
+        return bool(f and self.u32(f + self.F_TASK)) and self.signpost() is None and not self.sunk()
+
+    def sunk(self):
+        """The player stands stuck in the Great Marsh's deep mud: a scene for the field system, but he gets out by
+        himself, by turning from one way to another 7 times (play4.wade; one way held never does it). Its task's work
+        (+0xC): 2, then the turns made."""
+        f = self.field()
+        task = self.u32(f + self.F_TASK) if f else 0
+        env = self.u32(task + 0xC) if self.is_ptr(task) else 0
+        if not self.is_ptr(env) or self.u32(env) != 2 or self.u32(env + 4) > 16:
+            return False
+        p = self.player()
+        t = self.tile(self.land(), p[2], p[3]) if p else None
+        return t is not None and self.KINDS.get(t & 0xFF) in (":", "%")
 
     # Diamond / Pearl / Platinum's signboards (a town's, a route's arrow, an info board): their window shows while
     # the player faces them, no key wanted; a step away (or A) closes it. Meanwhile the field's task runs a script:
@@ -533,7 +546,7 @@ class Gen4Field:
         return warps[near[0]] if near else None
 
     def cell(self, land, x, z, doors=None):
-        """One character for a tile: # blocked, . free, " tall grass, ~ water, D door or stairs, <>^v ledge (the
+        """One character for a tile: # blocked, . free, " tall grass, a marsh's , mud : deep mud % deep mud with grass, ~ water, D door or stairs, <>^v ledge (the
         way it is jumped), ? not loaded. doors (`warp_tiles`): a door tile no warp uses is no door."""
         t = self.tile(land, x, z)
         if t is None:

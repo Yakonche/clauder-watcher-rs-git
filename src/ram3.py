@@ -13,15 +13,16 @@ import shiny
 # the module-level names (constants, tables, decode, data_table...) and the reader's parts: ram3_*.py; every
 # name stays readable as ram3.X
 from ram3_base import (TYPES, FACING, ITEM_BALL_GFX, _HOENN_THINGS, THING_GFX, _HOENN_NAMES, THING_NAMES,  # noqa: F401
-                       GFX_VARS, GFX_VAR_AT, _HOENN_PLAYER, PLAYER_GFX, _HOENN_POSES, PLAYER_POSE_GFX, _GFX_INFO_0,
+                       GFX_VARS, GFX_VAR_AT, REPEL_VAR, _HOENN_PLAYER, PLAYER_GFX, _HOENN_POSES,
+                       PLAYER_POSE_GFX, _GFX_INFO_0,
                        FACE_ANIMS, FACE_MOVEMENTS, BERRY_TREE_MOVEMENT, BERRY_TREES_AT, BERRY_STAGES, TRAINERBATTLE,
                        TRAINER_FLAGS_START, HOENN_BADGES, KANTO_BADGES, ORDERS, LAYOUT, RS_FUNCS, _NATURE_STATS,
                        NATURE_EFFECT, MAP_OFFSET, FR_ACCENTS, FR_SMALL, ROOM_WORDS, fr_title, BEHAVIOUR_MARKS,
                        ACRO_RAILS, charmap, decode, data_table, gender3, exp_for, status_text, mark_active, _rom,
                        object_gfx_tables, fr_rom_mapsec, substructs)
-from ram3_layouts import (BACKUP_MAP_LAYOUT, BATTLE_POKEMON, ITEM_SLOT, MAIL, MENU, OBJECT_EVENT,
-                          OBJECT_EVENT_GRAPHICS_INFO, PLAYER_AVATAR, POKEMON, ROAMER, SAVE_BLOCK1_HEAD, SAVE_BLOCK2_HEAD,
-                          TASK, WINDOW)
+from ram3_layouts import (BACKUP_MAP_LAYOUT, BATTLE_BAR_INFO, BATTLE_BARS_AT, BATTLE_POKEMON, ITEM_SLOT, MAIL, MENU,
+                          OBJECT_EVENT, OBJECT_EVENT_GRAPHICS_INFO, PLAYER_AVATAR, POKEMON, ROAMER, RS_BATTLE_BARS,
+                          SAVE_BLOCK1_HEAD, SAVE_BLOCK2_HEAD, SPRITE, TASK, WINDOW)
 from ram3_bag import BagMixin
 from ram3_boxes import BoxesMixin
 from ram3_dex import DexMixin, _FRLG_CATEGORY_LOOP, _dex_table, _dex_types, dex_entries  # noqa: F401
@@ -29,7 +30,7 @@ from ram3_fly import RegionMapMixin
 from ram3_map import WorldMixin
 from ram3_menus import MenusMixin
 from ram3_text import TextMixin
-from reader import GameReader
+from reader import GameReader, gauge_hp, mark_hp_shown
 
 
 class Gen3Reader(WorldMixin, TextMixin, MenusMixin, BagMixin, RegionMapMixin, DexMixin, BoxesMixin, GameReader):
@@ -381,6 +382,52 @@ class Gen3Reader(WorldMixin, TextMixin, MenusMixin, BagMixin, RegionMapMixin, De
         idx = self.s("gBattlerPartyIndexes")
         return [self.bus.u16(idx + 2 * b) for b in battlers if b == 0 or not self._absent(b)]
 
+    # the battle's HP bars. A hit moves the bar first (healthbarupdate), gBattleMons' HP drops when it has arrived
+    # (datahpupdate waits for it): the bar is read in its own structure.
+    BAR_UNSET = -32768   # BattleBarInfo.currValue once set, before its first step
+
+    @classmethod
+    def bar_hp(cls, hp, max_hp, bar):
+        """The HP a health box shows: `hp` (gBattleMons), unless its bar (a BATTLE_BAR_INFO's fields) is this HP bar on
+        its way, or arrived before gBattleMons knows."""
+        old, now = bar["oldValue"], bar["currValue"]
+        new = min(max(old - bar["receivedValue"], 0), max_hp)
+        if bar["maxValue"] != max_hp or hp not in (old, new):   # (the EXP bar's; an HP changed since without a bar)
+            return hp
+        return old if now == cls.BAR_UNSET else gauge_hp(now, max_hp) if now else new
+
+    def hp_bars(self):
+        """The HP the battle's bars show at this frame: [("player", party slot, HP), ("enemy", index in `enemies`,
+        HP)...], a box not on screen left out, [] outside battles. Never raises."""
+        try:
+            return self._hp_bars()
+        except Exception:  # noqa: BLE001  (called at every frame: never in the way of the game)
+            return []
+
+    def _hp_bars(self):
+        bus, s = self.bus, self.s
+        if not self.in_battle() or self.callback2() != s("BattleMainCB2") & ~1:   # (the bag, the team: no box)
+            return []
+        bars = (RS_BATTLE_BARS if self.lay.get("static") else
+                bus.u32(bus.u32(s("gBattleSpritesDataPtr")) + BATTLE_BARS_AT))
+        double, partner = self._double(), bus.u32(s("gBattleTypeFlags")) & (0x40 | 0x400000)
+        out = []
+        for b in range(4 if double else 2):
+            if b == 2 and partner or b > 1 and self._absent(b):
+                continue
+            bar = BATTLE_BAR_INFO.read(bus.bytes(bars + BATTLE_BAR_INFO.size * b, BATTLE_BAR_INFO.size))
+            box = SPRITE.read(bus.bytes(s("gSprites") + SPRITE.size * min(bar["healthboxSpriteId"], 64), SPRITE.size))
+            # (the box's own sprite, in use, not invisible, its data[6] the battler: not one set up yet. Its number is
+            # taken here, not in gHealthboxSpriteIds: French FireRed has that one elsewhere than the English table says)
+            if not bar["maxValue"] or box["flags"] & 5 != 1 or box["data"][6] != b:
+                continue
+            mon = s("gBattleMons") + BATTLE_POKEMON.size * b
+            hp, max_hp = (bus.u16(mon + BATTLE_POKEMON.offset(k)) for k in ("hp", "maxHP"))
+            place = b // 2 if b & 1 else bus.u16(s("gBattlerPartyIndexes") + 2 * b)
+            if max_hp:
+                out.append(("enemy" if b & 1 else "player", place, self.bar_hp(hp, max_hp, bar)))
+        return out
+
     def max_damage(self, k, i=0):
         """The never-caught guard's bound (server.unowned_guard): (the most HP move k (1-4) of the player's Pokémon on
         the field can take from the foe at place i of `enemies`, critical hit included; its HP; the move's name), or
@@ -637,6 +684,15 @@ class Gen3Reader(WorldMixin, TextMixin, MenusMixin, BagMixin, RegionMapMixin, De
                 "status": status_text(ro["status"]), "status_kept": True,
                 "shiny": shiny.from_ids(ot_id, ro["personality"])}
 
+    def repel_steps(self):
+        """The steps the Repel in use still has (0: none), None before a game is loaded. VAR_REPEL_STEP_COUNT: one less
+        a step (UpdateRepelCounter), the message at 0 (another Repel is refused until then)."""
+        if not self.ready():
+            return None
+        fam = games.GAMES[self.name]["game3"]
+        n = self.bus.u16(self.sb1() + GFX_VAR_AT[fam] + 2 * (REPEL_VAR[fam] - 0x4000))
+        return n if n <= 250 else None
+
     def read_state(self):
         if not self.ready():
             return {"game": self.name, "gen": 3, "map": "(écran titre / intro)", "map_id": "-", "x": 0, "y": 0,
@@ -669,11 +725,14 @@ class Gen3Reader(WorldMixin, TextMixin, MenusMixin, BagMixin, RegionMapMixin, De
             "party": self.party(), "bag": bag, "battle": battle, "menu": self.menu(),
             "league": flags[clear >> 3] >> (clear & 7) & 1, "roamers": self.roamers(),
         }
+        if repel := self.repel_steps():
+            st["repel"] = repel
         if battle:
             foes = self.enemies()
             if foes:
                 st["enemy"], st["enemies"] = foes[0], foes
             mark_active(st["party"], self.active_slots())
+            mark_hp_shown(st, self.hp_bars())
             if battle == 2:   # (a trainer's whole party, one ball each: two trainers' in a multi battle)
                 st["foe_party"] = self.foe_party()
         if not battle:

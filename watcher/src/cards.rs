@@ -665,8 +665,8 @@ fn star4(p: &Painter, c: egui::Pos2, r: f32, colour: Color32) {
 const PKRS: Color32 = Color32::from_rgb(0xd0, 0x70, 0xf0);
 /// A card's HP bar: seconds to drain to a new HP (the games drain theirs in about that long)...
 const HP_SLIDE_SECS: f32 = 0.7;
-/// ... or to follow the game's own bar (`hp_shown`) from one look at the game to the next (worker::poll_game, 250 ms).
-const HP_FOLLOW_SECS: f32 = 0.25;
+/// ... or to follow the game's own bar (`hp_shown`), read with each picture (ui `with_bars`).
+const HP_FOLLOW_SECS: f32 = 0.03;
 
 /// A Pokémon cured of Pokérus: a small purple smiling face (the summary page's mark from Gen 3), centre c, radius r.
 fn pokerus_cured(p: &Painter, c: egui::Pos2, r: f32) {
@@ -933,9 +933,9 @@ fn card(
     // HP
     let (hp, max_hp) = (mon["hp"].as_f64().unwrap_or(0.0), mon["max_hp"].as_f64().unwrap_or(0.0));
     // the bar and the number slide to a new HP (one value per Pokémon: its side, species, name and level; a new
-    // opponent starts at its own HP, not the last one's). Gen 1/2 battles give `hp_shown` while the battle's HP bars
-    // are on screen: the HP the game's own bar shows as it drains (ram_base.shown_hp); the card follows it, smoothed
-    // over one look at the game (0.25 s, worker::poll_game). Otherwise the card drains over 0.7 s from the new HP
+    // opponent starts at its own HP, not the last one's). While the battle's HP bars are on
+    // screen, `hp_shown` is what the game's own bar shows in the picture on screen, as it drains: the card follows it.
+    // Otherwise the card drains over 0.7 s from the new HP
     let (target, secs) = match mon["hp_shown"].as_f64() {
         Some(shown) => (shown, HP_FOLLOW_SECS),
         None => (hp, HP_SLIDE_SECS),

@@ -208,6 +208,11 @@ class VoidTest(unittest.TestCase):
         self.assertEqual(fm["origin"], (0, 0))
         self.assertEqual((len(fm["rows"][0]), len(fm["rows"])), (6, 7))
         self.assertEqual(fm["colors"][6][2], 0)
+        # (every tile known: the whole room, what is out of reach behind a wall too, no margin; another room, apart, not)
+        grid[(8, 2)] = "."
+        drawn = {p: 0x504a8f if p[0] < 9 and p[1] < 6 or p == (11, 11) else 0 for p in grid}
+        fm = ds_map.ds_full_map(*args, drawn)
+        self.assertEqual((fm["origin"], len(fm["rows"][0]), len(fm["rows"])), ((0, 0), 9, 6))
 
 
 class FillerTest(unittest.TestCase):

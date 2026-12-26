@@ -39,6 +39,7 @@ from ram4_field import Gen4Field
 from ram4_menus import Gen4Menus
 from ram4_battle import Gen4Battle
 from ram4_storage import Gen4Storage
+from reader import mark_hp_shown
 
 
 class Gen4Reader(Gen4Field, Gen4Menus, Gen4Battle, Gen4Storage, MainSeriesDS):
@@ -79,6 +80,9 @@ class Gen4Reader(Gen4Field, Gen4Menus, Gen4Battle, Gen4Storage, MainSeriesDS):
     DIRS = ("up", "down", "left", "right")
     KINDS = {0x02: '"', 0x03: '"', 0x10: "~", 0x13: "~", 0x15: "~", 0x38: ">", 0x39: "<", 0x3A: "^", 0x3B: "v",
              0x5A: "^", 0x5B: "v", 0x5C: "<", 0x5D: ">", 0x20: "i",
+             # (the Great Marsh: mud, deep mud, mud with grass, deep mud with grass; wild Pokémon in the grass only:
+             # 30 in 805 steps, none in 824 on the plain mud)
+             0xA4: ",", 0xA5: ":", 0xA6: '"', 0xA7: "%",
              **{k: "D" for k in (0x5E, 0x5F, 0x62, 0x63, 0x64, 0x65, 0x67, 0x69, 0x6A, 0x6B, 0x6C, 0x6D, 0x6E, 0x6F)}}
 
     # stairs and passages that only work when walked into from one side: the direction to walk
@@ -180,6 +184,8 @@ class Gen4Reader(Gen4Field, Gen4Menus, Gen4Battle, Gen4Storage, MainSeriesDS):
             st["roamers"] = self.roamers()
         except Exception:  # noqa: BLE001  (memory being rewritten: next look)
             st["roamers"] = []
+        if repel := self.repel_steps():
+            st["repel"] = repel
         p = self.player()
         if p:
             mid = self.map_id()
@@ -197,6 +203,7 @@ class Gen4Reader(Gen4Field, Gen4Menus, Gen4Battle, Gen4Storage, MainSeriesDS):
             st["battle"] = self.in_battle() or 1
             st["enemies"] = foes
             st["enemy"] = next((f for f in foes if f["hp"]), foes[0])   # (a double battle: the first one still up)
+            mark_hp_shown(st, self.hp_bars())
             try:   # (the opposing trainers' whole parties, a ball each)
                 balls = self.foe_party() if st["battle"] == 2 else None
             except Exception:  # noqa: BLE001  (memory being rewritten: next look)

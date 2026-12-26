@@ -609,6 +609,19 @@ class Gen4Menus:
         f = files[sp] if 0 < sp < len(files) else b""
         return PERSONAL[4].get(f, "base_stats")[0] if len(f) >= 6 else None
 
+    # --- the Repel ---------------------------------------------------------------------------------------------
+    def repel_steps(self):
+        """The steps the Repel in use still has (0: none), None with no save readable (SAVE4 "repel_steps": one less a
+        step, the message at 0; another Repel is refused until then)."""
+        try:
+            g = self.general()
+            if g is None and self.party_at is not None:
+                g = self.party_at - self.sv["party"]
+            n = None if g is None else self.save4.get(self.ram(), "repel_steps", g)
+        except Exception:  # noqa: BLE001  (memory being rewritten: next look)
+            return None
+        return n if n is None or n <= 250 else None
+
     # --- the event legendaries (`./g event`: legends.py) ----------------------------------------------------
     # A distribution of the time (and the Action Replay codes of these events) left two things in the save: the key
     # item in the Key Items pocket, and the event's "distribution" variable holding its magic number. The game

@@ -125,6 +125,8 @@ def fmt(st, op="state"):
                f"${st['money']} badges={len(st['badges'])} dex={st['dex_owned']} battle={st['battle']}"]
     if st.get("menu"):
         out.append("menu: " + st["menu"])
+    if st.get("repel") and op == "state":
+        out.append(f"Repousse : {st['repel']} pas restants")
     if st["msg"]:
         out.append(">> " + st["msg"])
     for m in st["party"]:

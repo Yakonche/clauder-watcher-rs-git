@@ -119,7 +119,9 @@ pub fn zoom_at(rect: Rect, ppp: f32, fm: &Value, px: i64, py: i64, m: Pos2, fact
 
 /// The engine's cell labels (src/mapart.py, the readers' "passage → <map>"), French, with their English.
 const LABELS_EN: &[(&str, &str)] = &[
-    ("hautes herbes", "tall grass"), ("herbes très hautes", "very tall grass"), ("herbe rase", "short grass"),
+    ("hautes herbes", "tall grass"), ("hautes herbes (marais)", "tall grass (marsh)"),
+    ("hautes herbes (boue profonde)", "tall grass (deep mud)"), ("boue", "mud"), ("boue profonde", "deep mud"),
+    ("herbes très hautes", "very tall grass"), ("herbe rase", "short grass"),
     ("herbe cendrée", "ash-covered grass"), ("sol de grotte", "cave floor"), ("sol (rencontres)", "floor (encounters)"),
     ("sol (course interdite)", "floor (no running)"), ("sol", "floor"), ("sol / chemin", "ground / path"),
     ("montagne", "mountain"), ("eau (étang)", "water (pond)"), ("eau profonde", "deep water"), ("cascade", "waterfall"),

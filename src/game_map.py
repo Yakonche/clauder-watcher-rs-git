@@ -2,6 +2,7 @@
 server.Game (moved out of server.py as it was)."""
 from collections import deque
 
+import repel
 from opreg import GAME
 
 
@@ -115,6 +116,7 @@ class MapMixin:
         return out
 
     @GAME.op("goto", args=lambda c: (int(c["dx"]), int(c["dy"])))
+    @repel.told
     def goto(self, tx, ty):
         """Walk to map coordinates (tx, ty): BFS over the whole current map when the reader knows it
         (warps are avoided unless they are the target; a person in the way makes it re-plan), else over
@@ -163,6 +165,7 @@ class MapMixin:
                         f"puis {self.r.yes_label()} ; puis goto {tx} {ty}")
             if not path:
                 return f"no path (at {px},{py})"
+            repel.planned(self, len(path))
             msg, cx, cy, dx, dy, replan = self.goto_walk_path(path, px, py, bikes, slopes, acro_move)
             if msg is not None:
                 return msg
@@ -523,6 +526,7 @@ class MapMixin:
             path = self.goto_visible_path(grid, start, goal, ok)
             if not path:
                 return f"no path (at {px},{py})"
+            repel.planned(self, len(path))
             r0, c0 = start
             for r, c in path:
                 res = self.walk(c - c0, r - r0)
@@ -565,6 +569,7 @@ class MapMixin:
         return path
 
     @GAME.op("walk",args=lambda c: (int(c.get("dx", 0)), int(c.get("dy", 0))))
+    @repel.told
     def walk(self, dx, dy):
         """Walk until coordinates change by (dx,dy) or blocked/interrupted. Gen 3 runs (B held: running
         shoes once the player has them, no effect before). Ending on a door: its map is waited for."""
@@ -781,6 +786,8 @@ class MapMixin:
                 after = self.step_again(d, before)
                 if after == before and self.r.in_battle():
                     return f"battle started after {done} steps"
+                if after == before and self.gen == 3 and (self.waiting_text() or self.script_running()):
+                    return f"interrupted by a dialogue after {done} steps"   # (the Repel's last step: its script)
                 if after == before and self.gen in (1, 2) and (said := self.field_message12()) is not None:
                     return self.dialogue12(done, said)
                 if after == before:

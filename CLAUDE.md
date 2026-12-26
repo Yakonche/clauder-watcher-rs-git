@@ -65,7 +65,8 @@ must not read it: the window passes `claudeMdExcludes` for this file (keep it th
    `runtime/game.txt`, `--owner PID`: quits when the window is gone) and asks `peek` twice a second (`"map": true` adds
    `full_map`).
 2. The engine publishes every frame in named shared memory (`<IIHH`: counter, game frames, width, height; then RGB up to
-   256×384). The window reads it every repaint into a texture (integer scale).
+   256×384 × `HD_MAX`²; then at `FRAME_BARS` 6 × `<BBH` side, place, HP: the game's own HP bars in that picture, from
+   `reader.hp_bars()`). games.py and sys.rs must agree: engine and window are always shipped together. The window reads it every repaint into a texture (integer scale).
 3. Auto mode: one agent step after another, each a fresh `claude -p --disable-slash-commands` in `agent/<game>/`
    (`--thinking-display summarized`, hooks disabled, `claudeMdExcludes` for this file and the user's global CLAUDE.md,
    permissions `Bash(./g *)`, `Read(./screen.png)`, `Read/Edit(./memoire.md)`, `BASH_DEFAULT/MAX_TIMEOUT_MS=600000`).
@@ -382,8 +383,10 @@ must not read it: the window passes `claudeMdExcludes` for this file (keep it th
   bit 3 of wEnemySubStatus5 / wEnemyBattleStatus3). Seen: ~200 frames of the last wild Caterpie at the rival's start.
 - Opponent card: HP bar and number slide to a new HP over 0.7 s (`HP_SLIDE_SECS`, `animate_value_with_time`, id = side +
   species + name + level + max HP, so a new opponent starts at its own HP; number room = full "max/max"). Gen 1/2
-  battles with the HP bars on screen: both sides' cards follow `hp_shown` instead (`HP_FOLLOW_SECS` 0.25 s = one poll),
-  the game's own drain (see Battles); K.O. ordering waits for `hp_shown` 0 too. Poison shows "PSN". A ball by
+  battles, HP bars on screen: both sides' cards follow the game's own drain picture by picture: the bars come with each
+  frame (`FRAME_BARS`), `stream::Out::bars` holds them until their picture is shown (later when smoothing), `with_bars`
+  writes them as `hp_shown` on the cards (kept 2.5 s when the bar leaves the screen: the real HP is already lower).
+  K.O. ordering waits for `hp_shown` 0 too. Poison shows "PSN". A ball by
   the name: red = species caught, greyed = never (`peek` sets `owned` on every opponent from the reader's `owned(dex)`).
 - HP bar colour (`hp_bar_colour`, the games' rule): pixels = hp × 48 / max (≥ 1); green from 27 px (Gen 1), 24 (Gen 2),
   25 (Gen 3-5); yellow from 10; red below (Crystal 10/49 = 9 px: red).
@@ -1120,7 +1123,27 @@ Sky (European ROM):
 - Gen 1/2 field message (Repel wore off, trainer, phone call): `field_message12` = box on rows 12-17 (┌ row 12, └ row
   17; Crystal's map sign is on rows 0-3). `walk` checks it before each step, on a blocked step and ≤12 frames after
   the last step; returns "interrupted by a dialogue after N steps | lu : <text> (./g text)". Before (2026-12-05) each
-  goto after "Effet du REPOUSSE terminé." timed out ~17 s with "stopped at": agent chains looked hung.
+  goto after "Effet du REPOUSSE terminé." timed out ~17 s with "stopped at": agent chains looked hung. Yellow / Green:
+  the box opens empty, its letters come later (waited for).
+- Messages nobody asked for, all generations (`surprise.py`): `quote` adds `| lu : <text>` to a goto / walk stopped by a
+  message (DS: waits for the box, then `look_texts`; Gen 3: `note_text`); `Ears` listens during `press` (only what comes
+  after a direction key, not what the player's A opens): the next keys often close the message. `press` is therefore not
+  a `quiet` op. Gen 3: the message on a walk's last step used to answer "blocked".
+- Items beside the way (`ground_items.py`): goto / walk / press (when the player moved) / state end with "objet au sol
+  (x,y) à N pas : ramasse-le" for the item balls reachable on foot within `NEAR` 15 steps; each said `TELLS` 4 times a
+  visit (state: always). Before, only `./g map` listed them and agents walked past. DS `goto` onto a person or an item
+  stops beside it, turned to it (it used to say "chemin bloqué plusieurs fois"). Picked up in play: Emerald, Platinum,
+  Crystal; Gen 1 and 5 not seen.
+- Great Marsh (Platinum maps 507-509): behaviours 0xA4 mud, 0xA5 deep mud, 0xA6 mud with grass, 0xA7 deep mud with
+  grass = walk_grid `,` `:` `"` `%`. Measured: 30 wild Pokémon in 805 steps on 0xA6, none in 824 on 0xA4. Deep mud
+  holds the player at each tile: a field task whose work (+0xC) is 2 then the turns made (`Gen4Reader.sunk`, not
+  `busy`); two ways in turn, the 7th press frees him that way, one way held never does (`play4.wade`, called by
+  walk_dir). `path` counts such a tile as 10 steps.
+- Repel steps left: `reader.repel_steps()`, `repel` in the state (`Repousse : N pas restants` in `./g state`), notes by
+  `repel.told` on goto / walk (≤ 25 steps, way longer than what is left, ran out). From Gen 2 the game refuses another
+  one while it works: the note says to use it right after. One byte: Gen 1 wRepelRemainingSteps, Gen 2 wRepelEffect;
+  Gen 3 var 0x4021 (FRLG 0x4020); Gen 4 `SAVE4.repel_steps` after the roamers (+7 Pt, +4 D/P, +5 HG/SS); Gen 5 Encount
+  block +0x31 (B2/W2 +0x2D). Never walked: D/P/Pt/SS English, Soul Silver, Black, Black 2.
 - Gen 3 region map cursor: 5 frames/cell, repeats while held: a normal press (10 frames) = 2 cells, `hold:right:2` = 1
   cell (`map_keys`).
 - Emerald Battle Pyramid: runtime map = 4× layout; `backup_map`/`full_map`/`walk_grid` take size from the runtime map.
@@ -1147,7 +1170,8 @@ Sky (European ROM):
   stands there) over the whole piece, shown beige (unphotographed floor), the room in a corner. Indoors the flood now
   stops at tiles photographed black (`VOID`: every channel ≤ 8; the void set is in the cache key). The window paints
   the map view black (`minimap::AROUND`) and centres a map smaller than the view (`view`). server.map_view (the
-  agent's text) still floods the whole piece.
+  agent's text) still floods the whole piece. Once every tile's colour is known (`solid`), the box is the whole drawn room,
+  walls and unreachable parts included (an Elite Four room's lava), rooms apart in the same piece left out.
 - Gen 4 ledges carry the collision bit (0x8038 east, 0x803B south): `cell` checks ledge first.
 - Seamless zones (`Gen4Reader.seamless`): D/P/Pt outdoor zones with matrix 0 (u16 +2 of map header) share coordinates;
   HG/SS matrix id u16 at +4 (towns/routes 0, buildings their own). goto/walk/`walk_dir` cross edges (Gen 5 via
@@ -1160,6 +1184,16 @@ Sky (European ROM):
   read twice. `walk`/`goto` say "interrompu".
 
 ### Battles, catching, balls
+- `reader.hp_bars()` (Gen 1-5, every frame, ~50 µs, never raises): [("player", party slot, HP) / ("enemy", index, HP)] as
+  the game draws its bars; a bar off screen is left out. Checked frame by frame, 0-3 frames ahead of the picture. The
+  bar moves 1 HP a step (`gauge_hp`: 24.8 fixed point under 48 max HP). Gen 3/4 move the bar first, the real HP drops
+  2-16 frames after it arrives; Gen 1/2/5 the real HP first. Where: Gen 3 `gBattleSpritesDataPtr`+0x0C, 4 × 0x14 bytes
+  (Ruby / Sapphire fixed 0x02017850; TRAP: French FireRed's `gHealthboxSpriteIds` is wrong in the table, the bar's own
+  sprite id is used); Gen 4 health box at BattlerData+0x28, found from read_state's battle look; Gen 5 gauges after the
+  heap tag `btlv_gauge.c` (0x80 bytes, 0x84 in B2/W2). TRAP Gen 4: state 1 is also the EXP bar (command 0x19); HP is 0x18. Not seen in play: Gen 1 battles, Gen 5
+  triples, partner battles.
+- TRAP for test copies: `cores` / `data` junctions write into the live install (melonDS flushes `cores/system/
+  firmware.bin` at each stop, the icon cache fills `data/icons`): give the copy its own `cores` and `data`.
 - Gen 1/2 battle HP (`ram_base.Reader.battle_hp`): the active Pokémon's `hp` / `status` come from wBattleMon (species,
   level, max HP checked): the party copy is only written back by UpdateBattleMonInParty (its card stood still until
   the next message). `hp_shown` (only while the bar is on screen, `hp_bar`): the bar's pixels as drawn (DrawHPBar

@@ -4,18 +4,21 @@ walk, goto, map, text, fight, run. `g` is the server's Game (its emulator, its r
 Coordinates are the map's own tiles (x to the east, y to the south: the game calls it z), the ones `state` gives.
 """
 from collections import deque
+from heapq import heappop, heappush
 
 import numpy as np
 
 import balls as ballmath
 import menus
 import opreg
+import repel
 
 OPS = opreg.Registry("play4", home=__name__)   # the ops server.Game routes here (server.ROUTED): @OPS.op
 
 STEP = {"up": (0, -1), "down": (0, 1), "left": (-1, 0), "right": (1, 0)}
 LEDGE = {">": "right", "<": "left", "^": "up", "v": "down"}
-FREE = '."='   # (= : a raised walkway or a bridge, Gen 5: two levels, one of them walkable)
+FREE = '."=,:%'   # (= : a raised walkway or a bridge, Gen 5: two levels, one of them walkable; , : % a marsh's mud)
+DEEP, DEEP_STEPS = ":%", 10   # (deep mud: the player sinks at each tile, getting out takes as long as ~10 steps)
 # the battle's buttons on the touch screen (bottom screen pixels): the big FIGHT button, the four moves, RUN
 FIGHT, MOVES, RUN = (128, 84), ((64, 48), (192, 48), (64, 112), (192, 112)), (128, 176)
 
@@ -55,6 +58,16 @@ def walk_dir(g, d, n):
                 lum.append(float(g.emu.frame()[:192:4, ::4].mean()))
             if not r.on_map():
                 return done, "interrompu (combat, dialogue ou menu)"
+            if still > 12 and sunk(r):
+                g.emu.release(d)
+                if not wade(g, d):
+                    return done, "enlisé dans la boue profonde"
+                pos, still = r.position(), 0
+                if pos[0] == last[0] and pos != last:
+                    done, last = max(done + 1, abs(pos[1] - start[1]) + abs(pos[2] - start[2])), pos
+                if done < n:
+                    g.emu.press(d)
+                continue
             if still > 44:
                 return done, stood_still(g, d, lum)
     finally:
@@ -68,6 +81,22 @@ def walk_dir(g, d, n):
     if pos[0] == start[0]:   # (released in a jump's first half: it lands one tile further)
         done = max(done, abs(pos[1] - start[1]) + abs(pos[2] - start[2]))
     return done, ""
+
+
+def sunk(r):
+    return hasattr(r, "sunk") and r.sunk()
+
+
+def wade(g, d):
+    """Out of the deep mud: the way d and the opposite one in turn (the 7th press frees the player and he steps that way:
+    d). True once free, or gone from the map (a wild Pokémon)."""
+    other = {"left": "right", "right": "left", "up": "down", "down": "up"}[d]
+    for k in range(15):
+        if not g.r.on_map() or not g.r.sunk():
+            break
+        g.press((d, other)[k % 2], hold=8, after=4)
+    g.tick(8)   # (the step ends)
+    return not g.r.on_map() or not g.r.sunk()
 
 
 def stood_still(g, d, lum):
@@ -86,6 +115,8 @@ def stood_still(g, d, lum):
         g.emu.release(d)
         if battle_start(g):   # (Gen 4: a wild Pokémon's flash is a scene for the reader)
             return "interrompu (combat, dialogue ou menu)"
+        if r.busy():
+            return "une scène ou un dialogue a commencé (./g text)"
     return f"bloqué vers {d}"
 
 
@@ -125,6 +156,7 @@ def settle(g, start_map):
 
 
 @OPS.op("walk", args=lambda c: (int(c.get("dx", 0)), int(c.get("dy", 0))))
+@repel.told
 def walk(g, dx, dy):
     total, start, jumped = 0, g.r.position()[0], False
     for d, n in (("right" if dx > 0 else "left", abs(dx)), ("down" if dy > 0 else "up", abs(dy))):
@@ -133,7 +165,7 @@ def walk(g, dx, dy):
             jumped = jumped or done > n   # (the last press jumped a ledge: one tile more)
             total += done
             if why:
-                note = settle(g, start)
+                note = settle(g, start) if not why.startswith("une scène") else ""   # (a message waits)
                 return f"{why} après {total} pas, en {where(g)}" + note
     note = settle(g, start)
     return f"{total} pas, en {where(g)}" + (" (un rebord sauté : 2 cases d'un coup)" if jumped else "") + note
@@ -143,10 +175,13 @@ def path(grid, npcs, start, goal, ways=None, entries=None, free=FREE, levels=Non
     """Shortest list of (direction, tile reached) from start to goal, None when there is none. Doors are only
     entered as the goal (`entries`: the way a door must be walked into, when only one works); a ledge is jumped
     its way only (the player lands one tile further). levels (Gen 5): {tile: height} of the flat tiles; no step
-    between two of them more than a tile apart (a raised platform's edge: its stairs, sloped, have none)."""
-    seen, todo = {start: None}, deque([start])
+    between two of them more than a tile apart (a raised platform's edge: its stairs, sloped, have none). Deep mud is
+    gone round when the way is not much longer."""
+    seen, cost, todo, count = {start: None}, {start: 0}, [(0, 0, start)], 0
     while todo:
-        cur = todo.popleft()
+        spent, _, cur = heappop(todo)
+        if spent > cost[cur]:   # (reached by a better way since)
+            continue
         if cur == goal:
             out = []
             while seen[cur]:
@@ -167,14 +202,16 @@ def path(grid, npcs, start, goal, ways=None, entries=None, free=FREE, levels=Non
                 continue
             if not jump and levels and cur in levels and nxt in levels and abs(levels[cur] - levels[nxt]) > 1.25:
                 continue
-            if nxt in seen or (nxt in npcs and nxt != goal):
+            total = spent + (DEEP_STEPS if c in DEEP else 1)
+            if total >= cost.get(nxt, total + 1) or (nxt in npcs and nxt != goal):
                 continue
-            seen[nxt] = (cur, d)
-            todo.append(nxt)
+            seen[nxt], cost[nxt], count = (cur, d), total, count + 1
+            heappush(todo, (total, count, nxt))
     return None
 
 
 @OPS.op("goto", args=lambda c: (int(c["dx"]), int(c["dy"])))
+@repel.told
 def goto(g, tx, ty):
     r = g.r
     if not r.on_map():
@@ -209,6 +246,17 @@ def goto(g, tx, ty):
             route = min(routes, key=len)
             if not route:
                 return f"à côté de ({tx},{ty}), en {where(g)}"
+        repel.planned(g, len(route))
+        if (tx, ty) in npcs and route[-1][1] == (tx, ty):   # (someone or something stands there: beside it, turned to it)
+            face, beside = route[-1][0], route[-2][1] if len(route) > 1 else me
+            if len(route) > 1:
+                said, start_map = follow(g, route[:-1], me, grid, ways, beside, start_map)
+                if said is None:
+                    continue
+                if not said.startswith("arrivé") or r.position()[1:] != beside or sunk(r):
+                    return said
+            g.press(face, hold=4)
+            return f"à côté de ({tx},{ty}), tourné vers lui, en {where(g)}"
         said, start_map = follow(g, route, me, grid, ways, (tx, ty), start_map)
         if said is not None:
             return said
@@ -245,7 +293,7 @@ def follow(g, route, me, grid, ways, goal, start_map):
         # a door that opens before the map changes (Gen 5: a script runs meanwhile): not a scene
         if r.busy() and grid.get(tuple(r.position()[1:])) == "D" and door_opens(g, start_map):
             return f"la carte a changé, en {where(g)}", start_map
-        if r.busy() and battle_start(g):   # (a wild Pokémon met on the last step: its flash, then the battle)
+        if r.busy() and not why.startswith("une scène") and battle_start(g):   # (a wild Pokémon met on the last step: its flash, then the battle)
             return f"interrompu (combat, dialogue ou menu), en {where(g)}", start_map
         if r.busy():
             return f"une scène ou un dialogue a commencé (./g text), en {where(g)}", start_map
@@ -308,6 +356,10 @@ def map_view(g):
     bridge = ("= = passerelle ou pont (deux niveaux : la 1re ligne de state dit si tu es dessus ou dessous ; d'en bas "
               "on passe dessous, on y monte par la rampe à son bout ; un pas de côté depuis le haut fait sauter en bas), "
               if "=" in grid.values() else "")
+    if not {",", ":", "%"}.isdisjoint(grid.values()):
+        bridge += ("% = hautes herbes dans la boue profonde (là aussi des sauvages attaquent), "
+                   ", = boue (aucun sauvage), : = boue profonde (on s'enlise à chaque case : goto la contourne, goto et "
+                   "walk en sortent seuls ; à la main : alterner deux directions, 7 appuis), ")
     lines.append('@ = moi, N = personnage ou objet, ' + ("! = dresseur pas encore battu (il te défie s'il te voit ou "
                  "si tu lui parles), " if fresh else "") + '# = mur, " = hautes herbes, ~ = eau (Surf), ' + bridge
                  + '< > ^ v = rebord (sens du saut), ? = pas chargé')

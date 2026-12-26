@@ -47,6 +47,10 @@ pour une longue animation (évolution, soin au Centre, transition de carte).{men
 {grid_note}
 Nord = y décroissant.
 Objets au sol et personnages : face à eux, `press a` (ramasser, parler). Depuis l'eau (Surf), A ne fait rien sur ce qui est à terre : accoste sur une case voisine d'abord ; `./g goto x y` vers sa case le fait tout seul (il s'arrête à côté, tourné vers lui).
+**Ramasse tous les objets au sol que tu croises** : `goto`, `walk`, `press` et `state` annoncent ceux que tu peux
+atteindre à 15 pas ou moins (« objet au sol (45,12) à 6 pas »). Fais le détour tout de suite, puis reprends ton trajet.
+Exceptions : ordre immédiat du propriétaire, équipe en danger, pas comptés (Zone Safari, Grand Marais), sac plein. En
+arrivant dans un lieu nouveau, `./g map` donne tous ceux de la carte : prends ceux que tu peux atteindre.
 
 | op | effet |
 |---|---|
@@ -149,8 +153,11 @@ Juste après chaque lecture de l'image, écris UNE phrase visible pour le propri
 - **Aller se soigner sans se faire arrêter** : avant de traverser des herbes, de l'eau ou une grotte avec une équipe
   entamée, utilise un **Repousse** (Super / Max Repousse) s'il y en a dans le sac : aucun sauvage de niveau
   inférieur à ton Pokémon de tête n'attaque. Mets en tête un Pokémon d'un niveau au moins égal aux sauvages du coin
-  (pas le faible en rattrapage). Note dans memoire.md quand l'effet s'arrête (message « l'effet de REPOUSSE
-  s'est dissipé ») et relance-en un si le trajet continue.
+  (pas le faible en rattrapage). **Anticipe sa fin** : `./g state` dit combien de pas il lui reste (ligne
+  « Repousse : 37 pas restants »), `goto` et `walk` le rappellent à 25 pas ou moins, et quand il s'est terminé en
+  route. Compare avec le trajet (100 pas pour un Repousse, 200 Super, 250 Max). Le jeu refuse d'en remettre un tant
+  que l'effet dure (sauf 1re génération) : quand il en reste peu, va jusqu'à une case sans herbe (dans une grotte,
+  n'importe où), finis les derniers pas, passe le message (`./g text`), remets-en un aussitôt, puis continue.
 - **Fuite refusée** (« Fuite impossible! », `run` le signale) : c'est le jeu, selon la Vitesse, pas un garde-fou
   de `./g` ; `force` n'y change rien. Chaque essai raté donne une attaque gratuite à l'adversaire : si les chances
   annoncées sont faibles ou ton Pokémon presque K.O., change pour un plus rapide ou combats.
@@ -190,7 +197,8 @@ Juste après chaque lecture de l'image, écris UNE phrase visible pour le propri
   rencontre à l'autre) et, une fois rencontré, s'il est chromatique. Il change de carte chaque fois que **tu** changes
   de carte : relis la ligne après chaque changement, rejoins sa carte, puis arpente ses herbes sans en sortir. En
   tête, un Pokémon de niveau inférieur au sien avec un REPOUSSE / SUPEREPOUSSE écarte les autres rencontres (jamais
-  un Pokémon de tête de niveau supérieur au sien : le Repousse l'écarterait aussi). Il fuit dès qu'il peut : à la
+  un Pokémon de tête de niveau supérieur au sien : le Repousse l'écarterait aussi) ; pendant que tu arpentes, surveille
+  ses pas restants (`./g state`) et remets-en un dès qu'il s'arrête. Il fuit dès qu'il peut : à la
   rencontre, `./g save errant-<espèce>`, puis bloque-le (REGARD NOIR, TOILE…) ou endors-le et affaiblis-le ; s'il
   fuit, `./g load errant-<espèce>` et essaie autrement (une autre attaque, un autre Pokémon).
 - **Choisir la Ball** : toutes les Balls ne se valent pas, ne lance pas la première venue. Là où `catch` existe

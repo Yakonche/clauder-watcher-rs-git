@@ -53,6 +53,15 @@ BATTLE_POKEMON = Layout(
     ("experience", 0x44, "u32"), ("personality", 0x48, "u32"), ("status1", 0x4C, "u32"), ("status2", 0x50, "u32"),
     ("otId", 0x54, "u32"))
 
+# struct BattleBarInfo (include/battle.h): gBattleSpritesDataPtr->battleBars[battler] (Ruby / Sapphire: RS_BATTLE_BARS),
+# the bar of a battler's health box: the HP bar's or, for the player's, the EXP bar's, whichever moved last
+BATTLE_BAR_INFO = Layout(
+    "struct BattleBarInfo (pokeemerald include/battle.h)", 0x14,
+    ("healthboxSpriteId", 0x00), ("maxValue", 0x04, "s32"), ("oldValue", 0x08, "s32"), ("receivedValue", 0x0C, "s32"),
+    ("currValue", 0x10, "s32"))   # (-32768 set, not started; 0 done; else the value drawn: reader.gauge_hp)
+BATTLE_BARS_AT = 0x0C             # gBattleSpritesDataPtr->battleBars (battlerData, healthBoxesData, animationData first)
+RS_BATTLE_BARS = 0x02017850       # pokeruby's gSharedMem + 0x17850: the same four structures
+
 # the Pokédex's entries in the ROM -------------------------------------------------------------------------------------
 # gPokedexEntries: a struct PokedexEntry per national number (entry 0 unused), read up to the text pointers. Emerald
 # (pokeemerald include/pokedex.h): one description, 0x20 bytes an entry; Ruby / Sapphire (pokeruby: descriptionPage1,

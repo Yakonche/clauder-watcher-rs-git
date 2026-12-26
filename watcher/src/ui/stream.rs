@@ -4,7 +4,7 @@
 
 use super::filters::{self, ds_scale, How, Pic};
 use super::flow;
-use crate::sys::Frames;
+use crate::sys::{Bar, Frames};
 use eframe::egui::ColorImage;
 use std::collections::VecDeque;
 use std::sync::{mpsc, Arc, Mutex};
@@ -45,6 +45,8 @@ pub(super) struct Out {
     pub screens: usize,
     /// the game's frame counter
     pub count: u32,
+    /// the HP the game's bars show, each with the moment its picture is shown (only when they change)
+    pub bars: VecDeque<(Instant, Vec<Bar>)>,
     /// per screen, how long after its time the last picture was put up (seconds)
     lag: [f64; 2],
 }
@@ -70,8 +72,8 @@ impl Stream {
     pub fn start() -> Stream {
         let me = Stream::default();
         let (tx, rx) = mpsc::sync_channel::<Came>(4);
-        let out = me.out.clone();
-        std::thread::spawn(move || read(tx, out));
+        let (out, want) = (me.out.clone(), me.want.clone());
+        std::thread::spawn(move || read(tx, out, want));
         let to = me.clone();
         std::thread::spawn(move || Maker::default().run(rx, to));
         me
@@ -79,7 +81,7 @@ impl Stream {
 }
 
 /// Every picture of the engine, as soon as it is there.
-fn read(tx: mpsc::SyncSender<Came>, out: Arc<Mutex<Out>>) {
+fn read(tx: mpsc::SyncSender<Came>, out: Arc<Mutex<Out>>, want: Arc<Mutex<Want>>) {
     let mut frames = loop {
         match Frames::open() {
             Some(f) => break f,
@@ -94,7 +96,19 @@ fn read(tx: mpsc::SyncSender<Came>, out: Arc<Mutex<Out>>) {
         if let Some(f) = frames.next() {
             last = Instant::now();
             let beat = clock.beat(f.count, last);
-            out.lock().unwrap().count = f.count;
+            let smooth = want.lock().unwrap().smooth;
+            {
+                let mut out = out.lock().unwrap();
+                out.count = f.count;
+                if out.bars.back().is_none_or(|b| b.1 != f.bars) {
+                    // (with its picture: later when the game is made smoother)
+                    let wait = if smooth > 0 && beat.1 { delay(smooth, f.w == 240) * SLOT } else { 0.0 };
+                    out.bars.push_back((beat.0 + Duration::from_secs_f64(wait), f.bars.clone()));
+                    if out.bars.len() > 60 {
+                        out.bars.pop_front();
+                    }
+                }
+            }
             let ds = ds_scale(f.w, f.h);
             let screens = if ds.is_some() { 2 } else { 1 };
             let h = f.h / screens;
@@ -303,6 +317,14 @@ fn give(to: &Stream, i: usize, r: Ready) {
 }
 
 impl Out {
+    /// The HP the game's bars show in the picture put up at `now`. The last ones stay, for `read` to compare with.
+    pub fn bars(&mut self, now: Instant) -> Vec<Bar> {
+        while self.bars.get(1).is_some_and(|b| b.0 <= now) {
+            self.bars.pop_front();
+        }
+        self.bars.front().map(|b| b.1.clone()).unwrap_or_default()
+    }
+
     /// Screen `i`'s picture whose time has come at the paint made at `now`, if there is a new one; `refresh`: seconds
     /// between two paints. The paints and the pictures have each their own beat: a picture is put up at the paint that
     /// keeps it as far behind its time as the one before, so that they stay evenly apart.
@@ -327,6 +349,20 @@ impl Out {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The HP of the game's bars come with their picture: not before its time, the last ones staying until the next.
+    #[test]
+    fn bars_wait_for_their_picture() {
+        let t = Instant::now();
+        let at = |ms: u64| t + Duration::from_millis(ms);
+        let hp = |hp| vec![Bar { foe: true, place: 0, hp }];
+        let mut out = Out { bars: [(at(0), vec![]), (at(20), hp(40)), (at(40), hp(39)), (at(60), hp(38))].into(), ..Default::default() };
+        assert_eq!(out.bars(at(10)), vec![]);
+        assert_eq!(out.bars(at(25)), hp(40));
+        assert_eq!(out.bars(at(70)), hp(38)); // (a paint missed: the newest due)
+        assert_eq!(out.bars(at(900)), hp(38));
+        assert_eq!(Out::default().bars(at(0)), vec![]);
+    }
 
     /// `cargo test --release -- --ignored --nocapture steps_speed`: each step for a DS screen 6 times the console's size.
     #[test]

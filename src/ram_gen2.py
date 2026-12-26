@@ -864,6 +864,11 @@ class Gen2Reader(Reader):
             return 0 if ratio == 0 else 1
         return int((dvs >> 12 << 4 | dvs >> 4 & 15) <= ratio)
 
+    def repel_steps(self):
+        """The steps the Repel in use still has (0: none), None before a game is loaded. wRepelEffect: one byte, one
+        less a step (DoRepelStep), the message at 0 (another Repel is refused until then: UseRepel)."""
+        return self.rd(self.s("wRepelEffect")) if self.save_loaded() else None
+
     def read_state(self):
         rd, s = self.rd, self.s
         party = []
@@ -908,6 +913,8 @@ class Gen2Reader(Reader):
             "playtime": [(rd(s("wGameTimeHours")) << 8) | rd(s("wGameTimeHours") + 1),  # big-endian word
                          rd(s("wGameTimeMinutes")), rd(s("wGameTimeSeconds"))],
         }
+        if repel := self.repel_steps():
+            st["repel"] = repel
         if st["battle"]:
             e = self.read_struct(BATTLE_MON, self.enemy)   # (wEnemyMon)
             t1, t2 = TYPES.get(e["type1"], "?"), TYPES.get(e["type2"], "?")

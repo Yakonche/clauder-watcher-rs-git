@@ -391,6 +391,38 @@ class Reader(GameReader):
         m = HP_NUMBER.search(self.screen_text()[r + 1][c:])
         return (int(m.group(1)), int(m.group(2))) if m else None
 
+    BAR_REDRAW = 3   # (looks in a row, one a frame)
+    ACTIVE = {1: "wPlayerMonNumber", 2: "wCurBattleMon"}   # (the player's Pokémon on the field: its party slot)
+
+    def hp_bars(self):
+        """The HP the battle's bars show at this frame: [("enemy" / "player", place, HP)]: place 0 for the opponent, the
+        party slot for the player's; a side without a bar on screen is left out ([] outside battles). Never raises.
+        A bar still at its HP that suddenly reads otherwise is the game drawing the box again (its tiles are written
+        from the left: 16 of 48 pixels for one frame, seen in Crystal), not a hit: kept until it lasts BAR_REDRAW."""
+        try:
+            if not self.in_battle():
+                return []
+            out, hp, top = [], self.battle_struct.offset("hp"), self.battle_struct.offset("max_hp")
+            for side, sym in (("enemy", "wEnemyMon"), ("player", "wBattleMon")):
+                bar, at = self.hp_bar(side), self.s(sym)
+                if bar is None:
+                    continue
+                now, full, number = self.u16(at + hp), self.u16(at + top), None
+                still, seen = bar_pixels(now, full), self.__dict__.setdefault("_bars_still", {})
+                if bar == still:
+                    seen[side] = now, full, 0
+                elif seen.get(side, ())[:2] == (now, full) and seen[side][2] < self.BAR_REDRAW:
+                    seen[side], bar = (now, full, seen[side][2] + 1), still
+                if side == "player":
+                    got = self.hp_number()
+                    number = got[0] if got and got[1] == full else None
+                if full:
+                    out.append((side, 0 if side == "enemy" else self.rd(self.s(self.ACTIVE[self.gen])),
+                                shown_hp(now, full, bar, number)))
+            return out
+        except Exception:  # noqa: BLE001  (called at every frame: never in the way of the game)
+            return []
+
     def battle_hp(self, enemy, party, active):
         """A battle's HP for the window's cards. The active Pokémon (party slot `active`) takes its HP and status
         from its battle copy wBattleMon: the party's copy is only written back at some moments (UpdateBattleMonInParty:

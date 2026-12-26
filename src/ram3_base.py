@@ -34,6 +34,8 @@ THING_NAMES = {"rs": _HOENN_NAMES, "emerald": _HOENN_NAMES,
                         106: "meteorite", 107: "doll", 108: "boat", 151: "boat"}}
 # graphics ids 240-255: the one in VAR_OBJ_GFX_ID_0 + n (var 0x4010 + n; SaveBlock1's vars[] at these offsets)
 GFX_VARS, GFX_VAR_AT = 240, {"rs": 0x1340, "emerald": 0x139C, "frlg": 0x1000}
+# VAR_REPEL_STEP_COUNT (pret include/constants/vars.h): the steps the Repel in use still has
+REPEL_VAR = {"rs": 0x4021, "emerald": 0x4021, "frlg": 0x4020}
 # The player's head on the minimap (player_icon): the player's graphics ids (the same in R/S and Emerald, pret
 # OBJ_EVENT_GFX_*) -> the file's name; a pose that is not a walking sprite (field move, fishing, watering, decorating,
 # VS Seeker: their anims 0-3 are not the four facings) takes the head of the walking sprite it belongs to

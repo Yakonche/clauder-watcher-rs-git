@@ -20,7 +20,8 @@ DS_SPACES = {"outside": (("sol / chemin", 0x8fb56a), ("obstacle", 0x2f5a35)),
 # walk_grid's other characters: (row letter, label, colour); ice and bridges ('i', '=': walked on) are '.' in the rows
 # ('=' in server.map_view is the Acro Bike's rail), with their own label and colour
 DS_MARKS = {'"': ('"', "hautes herbes", 0x3f8f3a), "~": ("~", "eau", 0x3d7cc9), "i": (".", "glace", 0xbfe3ee),
-            "=": (".", "pont", 0xa57c4f), ">": (">", "rebord (saut →)", 0xb48c5c),
+            ",": (".", "boue", 0x6b6a4a), ":": (".", "boue profonde", 0x4f5540),
+            "%": ('"', "hautes herbes (boue profonde)", 0x3a7038), "=": (".", "pont", 0xa57c4f), ">": (">", "rebord (saut →)", 0xb48c5c),
             "<": ("<", "rebord (saut ←)", 0xb48c5c), "^": ("^", "rebord (saut ↑)", 0xb48c5c),
             "v": ("v", "rebord (saut ↓)", 0xb48c5c)}
 DS_DOOR, DS_OUTSIDE = 0x8a6a4a, "hors carte"
@@ -29,26 +30,28 @@ VOID = 8   # (a photographed tile no brighter than this in any channel: the blac
 
 def ds_full_map(reader, ident, grid, me, objects, dest, exits, space, photo=None):
     """full_map for the DS readers, from walk_grid's tiles: {"rows", "warps", "exits", "objects", "colors", "kinds",
-    "labels", "bridges", "origin"}. The part shown: outdoors the loaded pieces, elsewhere play4.map_view's (what the
-    player can reach without crossing a wall, one tile around: a room's piece is mostly walls). Rows / colors / kinds
+    "labels", "bridges", "origin"}. The part shown: outdoors the loaded pieces, elsewhere the whole room or cave as drawn
+    (ds_map_base's `solid`); its colours not known yet, play4.map_view's part (what the player can reach without crossing a
+    wall, one tile around: a room's piece is mostly walls). Rows / colors / kinds
     start at "origin" (x0, y0), the part's first tile (Gen 1 / 3 have none: (0, 0)); warps, bridges, objects keep map
     coordinates: outdoors they run on over the whole matrix (Route 204 at y 672..735 in Platinum). A tile of the part
     not loaded is a space (colour 0, label "hors carte").
     ident: what the map's tiles depend on besides grid (the map), for the cache; dest(x, y): where a 'D' leads (a
     name); objects: map_objects() ('N' in the rows); exits: {"nord" / "sud" / "ouest" / "est": place};
     space: a DS_SPACES key; photo: {(x, y): 0xRRGGBB} the tiles' real colours where known (ds_ground: drawn from the
-    ROM; ds_photo: seen on the top screen), over the plain ones. Also "player_icon": reader.player_icon(), the PNG of the player's head (None
-    unknown)."""
+    ROM; ds_photo: seen on the top screen), over the plain ones. Also "player_icon": reader.player_icon(), the PNG of
+    the player's head (None unknown)."""
     if not grid or me not in grid:   # (server.map_view puts '@' at the player's x, y: his row must be a whole one)
         return None
     # (indoors, the tiles photographed black: the void round a room, walkable in its piece's collision data; the part
     # shown stops there, else it ran through a gap in the walls over the whole empty piece: Lucio's room, 32 x 32)
     void = frozenset(p for p, c in photo.items() if max(c >> 16, (c >> 8) & 255, c & 255) <= VOID) \
         if photo and space != "outside" else frozenset()
-    key = (ident, space, len(grid), next(iter(grid)), hash(tuple(grid.values())), void)
+    solid = photo.keys() - void if photo and space != "outside" else frozenset()
+    key = (ident, space, len(grid), next(iter(grid)), hash(tuple(grid.values())), void, len(solid))
     cached = getattr(reader, "_full_map", None)
     if not (cached and cached[0] == key and me in cached[1]):
-        reader._full_map = cached = ds_map_base(key, grid, me, dest, space, void)
+        reader._full_map = cached = ds_map_base(key, grid, me, dest, space, void, solid)
     base = cached[2]
     x0, x1, y0, y1 = base["box"]
     rows = list(base["rows"])
@@ -89,10 +92,12 @@ def photo_gaps(photo, colours, rows, x0, y0):
                              | sum(c & 255 for c in near) // len(near))
 
 
-def ds_map_base(key, grid, me, dest, space, void=frozenset()):
+def ds_map_base(key, grid, me, dest, space, void=frozenset(), solid=frozenset()):
     """ds_full_map's cached part, (key, the tiles reached, base): the rows, colours, kinds, labels, warps and bridges
     of the part shown (its box: "box"), the objects and the player's head left for each call. void: tiles not
-    walked into when finding what the player reaches (seen black on the top screen), shown as they are."""
+    walked into when finding what the player reaches (seen black on the top screen), shown as they are. solid: the
+    tiles known to show something: inside, the part shown is the whole room, its walls and what is out of reach too
+    (an Elite Four room's lava, the back of a counter), as far as they touch each other."""
     # (outdoors all the loaded pieces: beyond what is reached are trees, cliffs, the next routes' edges)
     useful, todo = (set(grid), []) if space == "outside" else ({me}, [me])
     while todo:
@@ -101,13 +106,24 @@ def ds_map_base(key, grid, me, dest, space, void=frozenset()):
             if n not in useful and grid.get(n, "#") != "#" and n not in void:
                 useful.add(n)
                 todo.append(n)
+    # (a tile more than what is reached: its walls; not needed when every tile is known)
+    edge = 0 if me in solid and all(p in solid or p in void for p in grid) else 1
+    todo = list(useful) if me in solid else []
+    while todo:
+        x, y = todo.pop()
+        for n in ((x + a, y + b) for a in (-1, 0, 1) for b in (-1, 0, 1)):
+            if n in solid and n not in useful and n in grid:
+                useful.add(n)
+                todo.append(n)
     gx, gy = [p[0] for p in grid], [p[1] for p in grid]
-    x0, x1 = max(min(p[0] for p in useful) - 1, min(gx), 0), min(max(p[0] for p in useful) + 1, max(gx))
-    y0, y1 = max(min(p[1] for p in useful) - 1, min(gy), 0), min(max(p[1] for p in useful) + 1, max(gy))
+    x0, x1 = max(min(p[0] for p in useful) - edge, min(gx), 0), min(max(p[0] for p in useful) + edge, max(gx))
+    y0, y1 = max(min(p[1] for p in useful) - edge, min(gy), 0), min(max(p[1] for p in useful) + edge, max(gy))
     label = mapart.Labels()
     out_k = label(DS_OUTSIDE)
     (floor_word, floor_rgb), (wall_word, wall_rgb) = DS_SPACES[space]
     marks = {".": (".", floor_word, floor_rgb), "#": ("#", wall_word, wall_rgb), **DS_MARKS}
+    if not {",", ":", "%"}.isdisjoint(grid.values()):
+        marks['"'] = ('"', "hautes herbes (marais)", DS_MARKS['"'][2])
     look = {}   # (a character's row letter, label index, colour: only the labels used get a number)
 
     def seen(c):

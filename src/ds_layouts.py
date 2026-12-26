@@ -176,7 +176,7 @@ ROAMER4 = Layout("Roamer (pokeplatinum / pokeheartgold)", 0x14,
                  ("hp", 0x0E, "u16"), ("level", 0x10), ("status", 0x11), ("active", 0x12))
 
 
-def _save4(name, storage, family, options, party, bag, vars_at, n_vars, roamers, apricorns=None, berries=None):
+def _save4(name, storage, family, options, party, bag, vars_at, n_vars, roamers, repel, apricorns=None, berries=None):
     pockets = sum(n for _, n in POCKETS4["hgss" if family == "hgss" else "dpt"])
     extra = (("apricorn_trees", apricorns, "bytes", 31 * APRICORN_TREE.size),) if apricorns else (
         ("berry_patches", berries, "bytes", 128 * BERRY_PATCH.size),)
@@ -186,6 +186,7 @@ def _save4(name, storage, family, options, party, bag, vars_at, n_vars, roamers,
                   ("party", party, "bytes", PARTY[4].size), ("bag", bag, "bytes", 4 * pockets),
                   ("vars", vars_at, "u16", n_vars), ("event_flags", vars_at + 2 * n_vars, "bytes", 0x200), *extra,
                   ("roamers", at, "bytes", count * ROAMER4.size),
+                  ("repel_steps", at + count * ROAMER4.size + repel),
                   ("pc_storage", storage, "bytes", PC_STORAGE[family].size))
 
 
@@ -193,12 +194,14 @@ def _save4(name, storage, family, options, party, bag, vars_at, n_vars, roamers,
 # chains and the player's last two maps: 0x7F24 + 0xD0 in Platinum, the same order in Diamond / Pearl; pokeheartgold
 # RoamerSaveData.data, after two random words and the player's last two maps): Diamond / Pearl Mesprit, Cresselia
 # (Darkrai's slot unused), Platinum then Moltres, Zapdos, Articuno, HG/SS Raikou, Entei, Latias, Latios
+# the Repel's steps left (one byte) are 7 bytes after the last slot in Platinum, 4 in Diamond / Pearl, 5 in HG/SS (seen
+# falling by one a step in the French Platinum, Diamond, Pearl and HeartGold, the English HeartGold)
 SAVE4 = {"pt": _save4("SAV4Pt (PKHeX): general block, then PC storage", 0xCF2C, "pt", 0x64, 0x98, 0x630, 0xDAC, 288,
-                      (0x7FF4, 6), berries=0x20C4),
+                      (0x7FF4, 6), 7, berries=0x20C4),
          "dp": _save4("SAV4DP (PKHeX): general block, then PC storage", 0xC100, "dp", 0x60, 0x90, 0x624, 0xD9C, 288,
-                      (0x73A0, 3), berries=0x1E84),
+                      (0x73A0, 3), 4, berries=0x1E84),
          "hgss": _save4("SAV4HGSS (PKHeX): general block, then PC storage", 0xF700, "hgss", 0x60, 0x90, 0x644, 0xDE4,
-                        368, (0x68B4, 4), apricorns=0x2064)}
+                        368, (0x68B4, 4), 5, apricorns=0x2064)}
 # SaveData: where the save's general block starts in it (Platinum 0x14, Diamond / Pearl 0x214: found on the
 # French Diamond by the trainer's money); HeartGold / SoulSilver: the one that gives a readable trainer name
 # (SoulSilver: 0x0C seen)
@@ -276,6 +279,22 @@ BATTLE_CONTEXT = Layout("BattleContext (pokeplatinum; the fields read)", 0x3144,
                         ("selected_party_slot", 0x219C, "u8", 4), ("battle_mons", 0x2D40, "bytes", 4 * BATTLE_MON.size),
                         ("party_order", 0x312C, "u8", 4 * 6))
 
+# the battle system around its pointer to the context (pokeplatinum BattleSystem +0x30): the battle's type just before,
+# a pointer to each place's BattlerData just after; a place's health box is in its BattlerData (Pt +0x28)
+BATTLE_SYSTEM4 = Layout("BattleSystem (pokeplatinum), the part read", 0x48,
+                        ("battle_type", 0x2C, "u32"), ("battle_ctx", 0x30, "u32"), ("battlers", 0x34, "u32", 4),
+                        ("max_battlers", 0x44, "u32"))
+# a health box: state 1 while its bar moves (HP or experience), 2 when it is still; cur_hp stays the HP the bar left
+# from until it has arrived, then takes the new one; damage: what the last hit took (negative: healed); hp_temp: the
+# value drawn (reader.gauge_hp), HEALTH_BOX_UNSET before the first step
+HEALTH_BOX4 = Layout("HealthBox (pokeplatinum include/battle/healthbox.h)", 0x58,
+                     ("state", 0x00), ("main_sprite", 0x04, "u32"), ("battle_sys", 0x0C, "u32"), ("battler", 0x24),
+                     ("type", 0x25), ("party_slot", 0x26), ("cur_hp", 0x28, "s32"), ("max_hp", 0x2C, "s32"),
+                     ("damage", 0x30, "s32"), ("hp_temp", 0x34, "s32"), ("cur_exp", 0x38, "s32"),
+                     ("max_exp", 0x3C, "s32"), ("exp_reward", 0x40, "s32"), ("exp_temp", 0x44, "s32"), ("level", 0x48),
+                     ("command", 0x4C))   # (what it does: HEALTH_BOX_HP the HP bar, 0x19 the experience, 0x0D leaving)
+HEALTH_BOX_UNSET, HEALTH_BOX_HP = -0x80000000, 0x18
+
 # --- Gen 5 ---------------------------------------------------------------------------------------------------------
 # The save in RAM as in the save file (PKHeX's SAV5BW / SAV5B2W2: the same blocks' places), from the boxes' layout:
 # the current box +0, the 24 names +4 (20 UTF-16 each), the number of boxes open +0x3DD (8 at first, 16 and 24 as
@@ -301,6 +320,10 @@ ENCOUNT5 = Layout("Encount5BW (PKHeX)", 0x34,
                   ("zone_now", 0x00, "u16"), ("zone_before", 0x02, "u16"),
                   ("roamers", 0x04, "bytes", 2 * ROAMER5.size), ("route_index", 0x2C, "u8", 2),
                   ("roam_state", 0x2E, "u8", 2), ("swarm_seed", 0x30))
+
+# in the Encount block too, by family: the Repel's steps left (one byte: 100 once a Repel is used, one less a step;
+# found in White and White 2 by using one)
+REPEL5 = {"bw": 0x31, "b2w2": 0x2D}
 
 
 def _save5(name, size, cgear_on, cgear_got, flags, misc, dex, encount):
@@ -351,6 +374,16 @@ BATTLE_PARTY5 = Layout("a trainer's battle party (Gen 5)", 0x1C, ("members", 0x0
 # trainer) and the rule (0 single, 1 double, 2 triple, 3 rotation battle). Seen on White (a trainer's single and
 # double battles), the French Black and Black 2 (wild single battles).
 BATTLE_SETUP5 = Layout("a battle's setup (Gen 5)", 8, ("competitor", 0x00, "u32"), ("rule", 0x04, "u32"))
+# the battle's gauges (Gen 5: the heap block of btlv_gauge.c, 0x468 bytes, B2W2 0x488; the tag's second block, 0x2C,
+# is another thing): from its data, eight of them after 0x40 bytes of pointers, one per place on the picture (0 / 1 a
+# single battle's mine / foe; 2, 4 mine and 3, 5 the foes in a double one; 6 / 7 a triple's: not seen); zeros where
+# nobody is; side: 0 mine, 1 a foe. As Gen 4's health box: hp stays the HP the bar left from until it has arrived;
+# damage; hp_temp the value drawn, GAUGE5_UNSET before the first step; flags bit 0 while the HP bar moves. Found by
+# comparing White's memory frame by frame during a hit; Black 2 / White 2: the same fields, one word more at the end
+GAUGE5 = {fam: Layout(f"a fighting Pokémon's gauge (Gen 5, {fam})", size,
+                      ("side", 0x44, "u32"), ("hp", 0x48, "s32"), ("max_hp", 0x4C, "s32"), ("hp_temp", 0x50, "s32"),
+                      ("damage", 0x68, "s32"), ("flags", 0x70, "u32")) for fam, size in (("bw", 0x80), ("b2w2", 0x84))}
+GAUGES5_AT, GAUGES5, GAUGE5_UNSET = 0x40, 8, -0x80000000
 # the battle's team screen (Gen 5: the heap block of b_plist_main.c, from its data; the same in White, the French
 # Black and Black 2): a pointer to what the battle asks of it (PLIST_ASKED5), its six cards (PLIST_CARD5, in the
 # battle party's order; pointer 0 after the last), the card touched (0..5, 6 = back), 1 while a card's page is shown

@@ -352,7 +352,10 @@ def server_port():
 FRAME_TAG = _CFG.get("frame_tag", "claude_gameboy_frame")
 FRAME_HEADER = struct.Struct("<IIHH")
 HD_MAX = 6  # a DS's 3D graphics, at most this many times the console's size (emu.NdsEmu.set_scale; sys.rs HD_MAX)
-FRAME_SIZE = FRAME_HEADER.size + 256 * 384 * 3 * HD_MAX ** 2  # the biggest picture: a DS's two screens, one over the other
+# after the biggest picture (a DS's two screens, one over the other): the HP the game's own bars show in this picture
+# (reader.hp_bars), 6 at most: side u8 (0 none, 1 the player's, 2 the opponent's), place u8, HP u16 (sys.rs BARS)
+FRAME_BARS, BAR, BARS_MAX = FRAME_HEADER.size + 256 * 384 * 3 * HD_MAX ** 2, struct.Struct("<BBH"), 6
+FRAME_SIZE = FRAME_BARS + BAR.size * BARS_MAX
 GB_FPS = 4194304 / 70224  # 59.73 frames per second on real hardware (GBA: 16777216 / 280896, the same)
 
 

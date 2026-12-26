@@ -721,9 +721,36 @@ impl App {
             fold.open.extend(game["enemies"].as_array().into_iter().flatten().filter_map(|m| m["uid"].as_str().map(|u| format!("enemy:{u}"))));
             fold.open.extend(game["party"].as_array().into_iter().flatten().filter_map(|m| m["uid"].as_str().map(str::to_string)));
         }
+        let game = self.with_bars(game);
         let mut icon = |path: &str| self.icon(&ctx2, path);
         cards::draw(ui, &game, &lang, &mut fold, !still, &mut icon);
         self.fold = fold;
+    }
+
+    /// The game's state with, on the cards of the Pokémon on the field, the HP the game's own bars show in the picture on
+    /// screen (`hp_shown`). A bar gone from the screen for a moment (an attack's animation) keeps its last HP: the real
+    /// ones are already those after the hit.
+    fn with_bars(&mut self, game: &Value) -> Value {
+        const KEPT: Duration = Duration::from_millis(2500);
+        let now = Instant::now();
+        // (at every paint: without the map, by far the biggest part, which the cards do not use)
+        let mut game: Value = game.as_object().into_iter().flatten().filter(|(k, _)| *k != "full_map").map(|(k, v)| (k.clone(), v.clone())).collect();
+        for (side, foe) in [("party", false), ("enemies", true)] {
+            for (i, mon) in game[side].as_array_mut().into_iter().flatten().enumerate() {
+                let place = if foe { i } else { mon["slot"].as_u64().map_or(i, |s| s as usize) };
+                let uid = format!("{side}:{}:{}", mon["uid"].as_str().unwrap_or(""), mon["max_hp"]);
+                let max = mon["max_hp"].as_u64().unwrap_or(0) as u16;
+                if let Some(b) = self.bars.iter().find(|b| b.foe == foe && b.place == place && b.hp <= max) {
+                    self.bars_seen.insert(uid.clone(), (b.hp, now));
+                }
+                match self.bars_seen.get(&uid).filter(|s| now.duration_since(s.1) < KEPT) {
+                    Some(s) => mon["hp_shown"] = json!(s.0),
+                    None => drop(mon.as_object_mut().map(|m| m.remove("hp_shown"))),
+                }
+            }
+        }
+        self.bars_seen.retain(|_, s| now.duration_since(s.1) < KEPT);
+        game
     }
 
     /// The agent / usage box, in its own language (its FR / EN switch; the window's until one is picked).

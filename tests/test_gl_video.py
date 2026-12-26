@@ -68,16 +68,37 @@ class Picture(unittest.TestCase):
         import server
         for up in (True, False):
             card = types.SimpleNamespace(size=(1024, 1536), read_into=lambda buf, at, up=up: up)
-            me = types.SimpleNamespace(nds=True, frames=8, shm=io.BytesIO(), emu=types.SimpleNamespace(gl=card, scale=4))
+            me = types.SimpleNamespace(nds=True, frames=8, publish_bars=lambda: None, shm=io.BytesIO(), emu=types.SimpleNamespace(gl=card, scale=4))
             next(c for c in vars(server).values() if isinstance(c, type) and "publish" in vars(c)).publish(me)
             _, count, w, h = games.FRAME_HEADER.unpack(me.shm.getvalue())
             self.assertEqual((count, w, h & 0x7fff, bool(h & 0x8000)), (8, 1024, 1536, up))
 
     def test_the_largest_picture_fits_the_window_s_buffer(self):
-        self.assertEqual(games.FRAME_SIZE - games.FRAME_HEADER.size, 256 * 384 * 3 * games.HD_MAX ** 2)
+        self.assertEqual(games.FRAME_BARS - games.FRAME_HEADER.size, 256 * 384 * 3 * games.HD_MAX ** 2)
         rust = (games.ROOT / "watcher" / "src" / "sys.rs") if hasattr(games, "ROOT") else None
         if rust and rust.exists():   # (the window's own copy of the number: the two must be the same)
             self.assertIn(f"HD_MAX: usize = {games.HD_MAX};", rust.read_text(encoding="utf-8"))
+            self.assertIn(f"BARS_MAX: usize = {games.BARS_MAX};", rust.read_text(encoding="utf-8"))
+
+    def test_the_hp_the_game_s_bars_show_go_with_the_picture(self):
+        import mmap
+        import types
+        import server
+        shm = mmap.mmap(-1, games.FRAME_SIZE)
+        me = types.SimpleNamespace(shm=shm, r=types.SimpleNamespace(hp_bars=lambda: [("player", 2, 301), ("enemy", 0, 7)]))
+        send = next(c for c in vars(server).values() if isinstance(c, type) and "publish_bars" in vars(c)).publish_bars
+
+        def written():
+            raw = shm[games.FRAME_BARS:games.FRAME_SIZE]
+            return [b for b in games.BAR.iter_unpack(raw) if b[0]]
+        send(me)
+        self.assertEqual(written(), [(1, 2, 301), (2, 0, 7)])
+        me.r.hp_bars = lambda: 1 / 0   # (memory being rewritten: no bar rather than the last ones)
+        send(me)
+        self.assertEqual(written(), [])
+        me.r = types.SimpleNamespace()   # (a game not read in memory)
+        send(me)
+        self.assertEqual(written(), [])
 
 
 if __name__ == "__main__":

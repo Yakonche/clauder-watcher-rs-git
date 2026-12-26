@@ -214,6 +214,9 @@ pub struct App {
     screen: screen::Screen,
     /// the scale each of the game's screens is shown at this frame (screen pixels per console pixel)
     shown_k: [usize; 2],
+    /// the HP the game's own bars show in the picture on screen, and the last ones by Pokémon (its uid)
+    bars: Vec<sys::Bar>,
+    bars_seen: HashMap<String, (u16, Instant)>,
     /// the display menu's example pictures
     samples: Option<looks::Samples>,
     /// a list opened in this very frame (its own key, still pressed, must not close it)
@@ -434,6 +437,8 @@ impl App {
             stream: stream::Stream::start(),
             screen: Default::default(),
             shown_k: [0; 2],
+            bars: vec![],
+            bars_seen: HashMap::new(),
             samples: None,
             picker_new: false,
             panes: Default::default(),
